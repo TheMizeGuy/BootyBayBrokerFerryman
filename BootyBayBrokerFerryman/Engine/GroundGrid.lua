@@ -178,7 +178,10 @@ local function funnel(i, eu, ev)
             fu1[np], fv1[np], fu2[np], fv2[np], fp[np] = x, y, x, y, gid
         end
     end
-    if lay then np = lay(L, chain, m, gPiece, gA1, gA2, gB1, gB2, fu1, fv1, fu2, fv2, fp, su, sv, eu, ev) end
+    if lay then     -- in a walk's detail the laying and the pull taut are stretches apart
+        np = lay(L, chain, m, gPiece, gA1, gA2, gB1, gB2, fu1, fv1, fu2, fv2, fp, su, sv, eu, ev)
+        if C.fine and C.pause and not C.left then C.work = 0; C.pause() end
+    end
     np = np + 1
     fu1[np], fv1[np], fu2[np], fv2[np], fp[np] = eu, ev, eu, ev, gPiece[i]
     nc, cu[1], cv[1], ci[1], cm[1] = 1, su, sv, 0, 0

@@ -79,9 +79,12 @@ M.busy, M.pause, M.share = false, false, false
 function M.Ground(fn, a, b, c, d, e, f, g, h)
     local G = ns.Ground
     M.busy = false
-    -- inside a job that reads (LOCATE's, the estimate's, the bench's) the look waits for its decoding (Locate's
-    -- pause is its ninth argument, Nearest's fifth); a job dropped while it read leaves M.pause to no one else
-    if M.pause and coroutine.running() then return fn(a, b, c, d, fn == G.Nearest and M.pause or e, f, g, h, M.pause) end
+    -- inside a job that reads (LOCATE's, the estimate's, the bench's) the look waits for its decoding (the pause is
+    -- Locate's ninth argument, Nearest's fifth, Indoors' third, AnchorRegion's second); a job dropped while it read
+    -- leaves M.pause to no one else
+    local p = M.pause and coroutine.running() and M.pause
+    if p and fn == G.AnchorRegion then return fn(a, p) elseif p and fn == G.Indoors then return fn(a, b, p) end
+    if p then return fn(a, b, c, d, fn == G.Nearest and p or e, f, g, h, p) end
     if M.share and M.share <= 0 then M.busy = true; return end
     G.Bound(M.share or G.BOUND)
     local ok, r1, r2, r3, r4 = pcall(fn, a, b, c, d, e, f, g, h)
@@ -134,6 +137,8 @@ function M.Away(env)     -- why no trip can start where the player is, when none
     if env.taxi and not ns.Senses.held then return "air" end
     if ns.Senses.carried then return "carried" end
 end
+-- The look's pieces, kept: Indoors and AnchorRegion take a job's pause, and a look made meanwhile rewrites Ground.found.
+local function Kept(n) local out = {} for i = 1, n or 0 do out[i] = ns.Ground.found[i] end return out end
 function M.Start(env)
     local away = M.Away(env)
     if away then return nil, away end
@@ -142,16 +147,20 @@ function M.Start(env)
     if loaded then
         hereM = false       -- a request's start is a fresh look
         local n, own = M.Regions(env)
+        local found = Kept(n)
         -- found[1..own]: what the data cannot tell apart under the player, one piece where the raster names it;
         -- indoors on an indoors piece, the indoors ones; and a near stop's. The rest (all) only with no walk (16.7)
-        local inside, k = own > 1 and env.indoors and M.Ground(G.Indoors, m, G.found[1]), 0
+        local inside, k = own > 1 and env.indoors and M.Ground(G.Indoors, m, found[1]), 0
         if M.busy then return nil, "busy" end
-        for i = 1, own do if not inside or M.Ground(G.Indoors, m, G.found[i]) then k = k + 1; start[k] = G.found[i] end end
+        for i = 1, own do
+            if not inside or M.Ground(G.Indoors, m, found[i]) then k = k + 1; start[k] = found[i] end
+            if M.busy then return nil, "busy" end     -- the next look resets it: a piece left out is never a start
+        end
         start.n = k > 0 and AtStop(start, k) or 0
         if M.busy then return nil, "busy" end
         start.all = start.n
         for i = 1, n do
-            if not Holds(start, start.all, G.found[i]) then start.all = start.all + 1; start[start.all] = G.found[i] end
+            if not Holds(start, start.all, found[i]) then start.all = start.all + 1; start[start.all] = found[i] end
         end
     else
         start.anchor = ns.Net.Nearest(m, x, y, ALL, ns.Driver.BOARD_NEAR) or 0
@@ -174,6 +183,7 @@ function M.Goal(dest)
     end
     local n, _, own, sure = M.Ground(G.Locate, m, x, y, dest.uiMap ~= 0 and dest.uiMap or nil)
     if M.busy then return nil, "busy" end
+    local found = Kept(n)
     if n == 0 then
         local region = M.Ground(G.Nearest, m, x, y, G.FAR_SNAP)
         if M.busy then return nil, "busy" end
@@ -183,12 +193,12 @@ function M.Goal(dest)
         -- entrance or a body inside an instance (its entrance) the pieces its floor names; the others (all) when no walk ends there
         local a = dest.kind == "stop" and ns.Net.Anchor(dest.ref) == m and M.Ground(G.AnchorRegion, dest.ref)
         local k = a and 1 or sure and (dest.kind == "entrance" or dest.kind == "stop" or dest.kind == "corpse" and dest.ref > 0) and own or n
-        for i = 1, k do goal[i] = a or G.found[i] end
+        for i = 1, k do goal[i] = a or found[i] end
         if not (a or M.busy) then k = AtStop(goal, k) end
         if M.busy then return nil, "busy" end
         local all = k
         for i = 1, (sure or a) and n or 0 do
-            if not Holds(goal, all, G.found[i]) then all = all + 1; goal[all] = G.found[i] end
+            if not Holds(goal, all, found[i]) then all = all + 1; goal[all] = found[i] end
         end
         n, goal.all = k, all > k and all or nil
     end
@@ -333,6 +343,7 @@ local function RunProve(job, pause, emit)
         local goal = M.Goal({ landmass = list.mass[i], x = list.x[i], y = list.y[i], uiMap = list.uiMap[i],
             kind = list.kind and list.kind[i] or "point", ref = list.ref and list.ref[i] or 0 })
         plans[i] = goal and M.Build(now, start, goal) or false
+        pause()
     end
     M.pause = false
     if not start then return emit("none") end
@@ -363,7 +374,7 @@ local function RunBench(job, pause, emit)
         local map, _, m, x, y = Net.Entrance(k)
         local goal = m and #list < M.BENCH_PLANS
             and M.Goal({ landmass = m, x = x, y = y, uiMap = 0, kind = "entrance", ref = map })
-        if goal then list[#list + 1] = M.Build(env.now, start, goal) end
+        if goal then list[#list + 1] = M.Build(env.now, start, goal); pause() end
     end
     M.pause = false
     emit("run", #list)
@@ -388,13 +399,14 @@ local function Walk(m)
     local ms = ns.Env.GroundMs(m)
     return { key = ms and "BENCH_GROUND" or "BENCH_NO_GROUND", ns.Env.LandmassName(m) or m, ms }
 end
-local function OnBench(what, v)
+local function OnBench(what, v, job)
+    local report = job and job.report or wantBench      -- a failure's cleanup drops the need before its emissions arrive
     if what == "run" then
-        Call(wantBench, { { key = "BENCH_RUN", v }, Walk(0), Walk(1) })
+        Call(report, { { key = "BENCH_RUN", v }, Walk(0), Walk(1) })
         if v == 0 then wantBench = false end
     end
     if what ~= "bench" then return end
-    local E, Solver, report = ns.Env, ns.Solver, wantBench
+    local E, Solver = ns.Env, ns.Solver
     local _, peak = ns.Work.Stats()
     local cal = C_AddOnProfiler.MeasureCall(Solver.Calibrate)
     wantBench = false
@@ -406,7 +418,9 @@ local function OnBench(what, v)
     })
 end
 function M.Bench(report) wantBench = wantBench or report end
+-- A bench a plan cancelled is started again by need; one that failed is not (cleanup's argument: the error).
+local function Dropped(err) ns.Solver.Abandon(); if err then wantBench = false end end
 function M.BenchJob(env)
     if not wantBench then return false end
-    return ns.Lead.Chore("bench", RunBench, { env = env, list = {} }, OnBench, ns.Solver.Abandon)
+    return ns.Lead.Chore("bench", RunBench, { env = env, list = {}, report = wantBench }, OnBench, Dropped)
 end

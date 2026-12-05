@@ -13,6 +13,7 @@ local now = { ok = false, landmass = 0, x = 0, y = 0, z = false, uiMap = false, 
 M.now = now
 
 local function Hidden(v) return issecretvalue(v) or v == nil end
+local function On(v) return not issecretvalue(v) and v == true end
 local function Text(s) if not Hidden(s) and s ~= "" then return s end end
 local function Guard(fn) local ok, err = pcall(fn); if not ok then geterrorhandler()(err) end end
 
@@ -48,16 +49,16 @@ function M.Read()
     end
     local uiMap = C_Map.GetBestMapForUnit("player")
     now.uiMap = not Hidden(uiMap) and uiMap or false
-    now.indoors, now.taxi = IsIndoors() == true, UnitOnTaxi("player") == true
-    now.dead, now.ghost, now.swimming = UnitIsDeadOrGhost("player") == true, UnitIsGhost("player") == true, IsSwimming() == true
-    now.falling, now.flying, now.mounted = IsFalling() == true, IsFlying() == true, IsMounted() == true
-    now.instance = IsInInstance() == true
+    now.indoors, now.taxi = On(IsIndoors()), On(UnitOnTaxi("player"))
+    now.dead, now.ghost, now.swimming = On(UnitIsDeadOrGhost("player")), On(UnitIsGhost("player")), On(IsSwimming())
+    now.falling, now.flying, now.mounted = On(IsFalling()), On(IsFlying()), On(IsMounted())
+    now.instance = On(IsInInstance())
     local im = now.instance and select(8, GetInstanceInfo()) or 0
     now.instanceMap = not Hidden(im) and im or 0
-    now.combat = InCombatLockdown() == true
+    now.combat = On(InCombatLockdown())
     local speed, run, _, swim = GetUnitSpeed("player")
     if C_Secrets.ShouldUnitStatsBeSecret() then speed, run, swim = nil, nil, nil end
-    now.speed, now.run = not Hidden(speed) and speed or false, not Hidden(run) and run or false
+    now.speed, now.run = not Hidden(speed) and speed or false, not Hidden(run) and run > 0 and run or false
     now.swimSpeed = not Hidden(swim) and swim or false
     return now
 end
@@ -89,10 +90,7 @@ local function Vec(x, y) vec = vec or CreateVector2D(0, 0); vec:SetXY(x, y); ret
 function M.MapToWorld(uiMap, mx, my)
     if type(uiMap) ~= "number" then return nil end
     local m, pos = C_Map.GetWorldPosFromMapPos(uiMap, Vec(mx, my))
-    if m and pos then
-        local x, y = pos.x, pos.y
-        return m, x, y
-    end
+    if m and pos then return m, pos.x, pos.y end
 end
 local rects = {}
 function M.MapRect(uiMap)
@@ -105,17 +103,16 @@ function M.MapRect(uiMap)
     end
     if r then return r[1], r[2], r[3], r[4], r[5] end
 end
-function M.WorldToMap(uiMap, landmass, x, y)
+-- A landmass's point on a map, past its edges too: nil only where the map gives that landmass no place.
+function M.MapPos(uiMap, landmass, x, y)
     local m, xTop, yLeft, xBottom, yRight = M.MapRect(uiMap)
-    local mx, my
-    if m == landmass then
-        mx, my = (yLeft - y) / (yLeft - yRight), (xTop - x) / (xTop - xBottom)
-    else
-        local id, pos = C_Map.GetMapPosFromWorldPos(landmass, Vec(x, y), uiMap)
-        if id ~= uiMap or not pos then return nil end
-        mx, my = pos.x, pos.y
-    end
-    if mx >= 0 and mx <= 1 and my >= 0 and my <= 1 then return mx, my end
+    if m == landmass then return (yLeft - y) / (yLeft - yRight), (xTop - x) / (xTop - xBottom) end
+    local id, pos = C_Map.GetMapPosFromWorldPos(landmass, Vec(x, y), uiMap)
+    if id == uiMap and pos then return pos.x, pos.y end
+end
+function M.WorldToMap(uiMap, landmass, x, y)
+    local mx, my = M.MapPos(uiMap, landmass, x, y)
+    if mx and mx >= 0 and mx <= 1 and my >= 0 and my <= 1 then return mx, my end
 end
 
 local function Continent(uiMap)
@@ -410,21 +407,24 @@ function M.After(seconds, fn) C_Timer.After(seconds, function() Guard(fn) end) e
 function M.Sound(kit) PlaySound(kit) end
 function M.Secure(tbl, key) if type(issecurevariable) == "function" then return (issecurevariable(tbl, key)) end end
 -- Walking data: a load-on-demand companion per landmass (INTERFACES 16.7), loaded behind the loading screen that
--- enters it (LoadEntered), else when a trip first needs it. A load that fails in a fight is asked again (the next
--- request, the first tick after it: GroundRetry); a missing or disabled companion stays refused, until a reload or
--- until its data arrives another way (the AddOn list's Load); data that Ground does not take (another version) is
--- refused too. Attached data changes the landings. took: the milliseconds each landmass's load took.
+-- enters it (LoadEntered), else when a trip first needs it. Only a load the client refused in a fight is asked again
+-- (GroundRetry); a missing or disabled companion, or data Ground does not take or raises on, is refused at once, until a
+-- reload or its data arrives another way (the AddOn list). Attached data changes the landings. took: each load, in ms.
 local GROUND, refused, retry, tried, took = { [0] = "_EasternKingdoms", [1] = "_Kalimdor" }, {}, false, {}, {}
 function M.LoadGround(m)
     local G, d = ns.Ground, ns.WalkData[m]
     if G.Has(m) or not GROUND[m] or refused[m] and (not d or tried[m] == d) then return G.Has(m) end
-    local t, why = debugprofilestop(), not d and select(2, C_AddOns.LoadAddOn(ADDON .. GROUND[m])) or nil
+    local t, loaded, why = debugprofilestop(), true, nil
+    if not d then loaded, why = C_AddOns.LoadAddOn(ADDON .. GROUND[m]) end
     tried[m] = ns.WalkData[m]
-    local _, err = G.Load(m)
+    -- another version's data (its folder replaced under a running game) is refused quietly; data Ground raises on, once
+    local own = type(tried[m]) ~= "table" or tried[m].digest == ns.WalkingDigest[m]
+    local called, ok, err = pcall(own and G.Load or G.Has, m)
+    if not called then err = ok end
     if err then geterrorhandler()(err) end
     if G.Has(m) then refused[m], took[m] = nil, debugprofilestop() - t; return ns.Ledger.GroundAttached() end
-    if InCombatLockdown() and why ~= "MISSING" and why ~= "DISABLED" then retry = true
-    else refused[m] = why or tried[m] and "VERSION" or "MISSING" end
+    if On(InCombatLockdown()) and not loaded and why ~= "MISSING" and why ~= "DISABLED" then retry = true
+    else refused[m] = why or loaded and "VERSION" or "MISSING" end
     return false
 end
 -- At PLAYER_ENTERING_WORLD the world's map id names the landmass entered; a position may still be frozen, absent

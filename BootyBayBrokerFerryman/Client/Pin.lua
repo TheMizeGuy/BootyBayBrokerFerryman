@@ -39,7 +39,11 @@ function M.Changed(dest)
     local first = uiMap and not (seenMap and Same(uiMap, mx, my, seenMap, seenX, seenY))
     local new = first or tracked and not seenTracked
     M.Seen()
-    if first and tracked and ns.Guide.Active() then return nil end   -- RestedXP's own pin, set and tracked at once
+    -- RestedXP's own pin, set and tracked at once where its arrow points: an offer goes; another addon's, followed
+    if first and tracked and ns.Guide.Active() and ns.Guide.Owns(uiMap, mx, my) then
+        M.offer = false
+        return was and "notice" or nil
+    end
     local o = ns.Ledger.Options()
     if not (uiMap and o.followPin and o.planner and E.PinSupported()) then
         M.offer = false

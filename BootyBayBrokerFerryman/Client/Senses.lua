@@ -293,11 +293,15 @@ function M.Feed(env, vMax)
     local own = was and env.ok and (env.speed or 0) > 0 and not env.jump and env.moved <= 1.5 * math.max(vMax or 0, env.run or 0) * env.dt
     ownT = own and (env.landmass == ns.Net.TramMap or NearestAnchor(CARRY_KINDS, M.CARRY_REACH, env.landmass, env.x, env.y) > 0)
         and (ownT or env.now) or false
-    if was and (left or env.taxi or env.dead or (env.ok and env.still >= (thaw and THAW or 1)) or ownT and env.now - ownT >= OWN) then
+    -- in an instance with no position a deck's ride is over (the tram's map keeps one: left)
+    if was and (left or env.taxi or env.dead or env.instance and not env.ok or (env.ok and env.still >= (thaw and THAW or 1))
+        or ownT and env.now - ownT >= OWN) then
         M.carried, run, gaveUp, thaw, ownT = false, 0, false, false, false
         Emit("dropped")
     end
     M.held = M.held and env.taxi
+    -- a landing no event told: off the taxi and at rest
+    if onFlight and not env.taxi and env.ok and env.still >= STILL then onFlight = false end
     if env.taxi and not (onFlight or M.held) then TookOff(env.landmass, env.x, env.y) end
     if was then return end
     local swept, age, d = false, env.now - rt[head], 0

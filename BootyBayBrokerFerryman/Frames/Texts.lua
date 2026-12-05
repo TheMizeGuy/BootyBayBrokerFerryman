@@ -28,6 +28,9 @@ T.STEP_SKIP_FLIGHT = "flights from %s"
 T.TAG_UNCONFIRMED = "route not confirmed"
 T.TAG_LANDING = "landing estimated"
 T.TAG_DEPARTURE = "departure estimated"
+T.TAG_TRAM = "station walk estimated"
+T.TAG_LIFT = "lift position estimated"
+T.TAG_TIMETABLE = "timetable estimated"
 T.PIER_EVERY = "every %s, not timed yet"
 T.PIER_ARRIVES = "arrives in %s"
 T.PIER_ARRIVING = "arriving now"
@@ -105,8 +108,8 @@ T.F_ERROR = "Something went wrong and the trip was stopped"
 
 -- Menu, tooltips, chat
 T.CHAT_PREFIX = "Ferryman: "
-T.HELLO = "Alt-click the world map, or type /ferry, to plan a trip. %s"
-T.HELLO_GUIDE = "Ferryman draws the way to RestedXP's next step on the minimap: /ferry stop ends it for this step, /ferry guide turns it off. Alt-click the world map, or type /ferry, for a trip of your own. %s"
+T.HELLO = "Alt-click the world map (no other modifier key), or type /ferry, to plan a trip. %s"
+T.HELLO_GUIDE = "Ferryman draws the way to RestedXP's next step on the minimap: /ferry stop ends it for this step, /ferry guide turns it off. Alt-click the world map (no other modifier key), or type /ferry, for a trip of your own. %s"
 T.MENU_TITLE = "Where to?"
 T.MENU_PICK = "Pick on the map"
 T.MENU_ENTRANCES = "Dungeon and raid entrances"
@@ -136,6 +139,7 @@ T.E_NOMAP = "Ferryman cannot tell which zone you are in: name one, for example /
 T.E_OFF = "Ferryman is not running: its data did not load."
 T.E_NOWORLD = "That map has no place Ferryman can lead to."
 T.E_CURSOR = "Open the world map and point at a spot first."
+T.E_STITCHED = "No zone lies under that spot of the map to plan a trip to."
 T.STOPPED = "Trip ended."
 T.NO_TRIP = "There is no trip to end."
 T.OPTIONS_COMBAT = "The options open when the fight ends."
@@ -401,25 +405,26 @@ function T.Riding(leg)
     return T.Step(leg, false)
 end
 
--- "phase": a crossing whose phase is unknown waits half a period (INTERFACES 4.4.3), so the period is twice the wait.
+-- "phase": a crossing whose phase is unknown waits half a period (INTERFACES 4.4.3), so the period is twice the wait;
+-- "phaseEst" the same, its period an estimate.
+local TAG = { unconfirmed = "TAG_UNCONFIRMED", landing = "TAG_LANDING", estimate = "TAG_DEPARTURE", tram = "TAG_TRAM",
+    lift = "TAG_LIFT", timetable = "TAG_TIMETABLE" }
 function T.Tag(leg)
     local tag = leg.tag
-    if tag == "unconfirmed" then
-        return T.TAG_UNCONFIRMED
-    elseif tag == "landing" then
-        return T.TAG_LANDING
-    elseif tag == "estimate" then
-        return T.TAG_DEPARTURE
-    elseif tag == "phase" then
-        return T.Pier(2 * (leg.wait or 0), "every")
-    end
-    return ""
+    if tag ~= "phase" and tag ~= "phaseEst" then return T[TAG[tag]] or "" end
+    return T.Pier(2 * (leg.wait or 0), "every", tag == "phaseEst")
+end
+
+-- Under a leg waited for at its pier (5.5.11 P7): what comes next there, else its tag.
+function T.Under(leg, count, what)
+    return count and T.Pier(count, what, leg.tag == "phaseEst") or T.Tag(leg)
 end
 
 -- What comes next at a pier (INTERFACES 5.5.11): an arrival or a departure counted down, about so many minutes when
--- estimated ("any moment" under 45 s), or only how often.
-function T.Pier(seconds, what)
-    if what == "every" then return format(T.PIER_EVERY, T.Time(seconds)) end
+-- estimated ("any moment" under 45 s), or only how often (est: that period is an estimate, said on a line under it,
+-- never on the figure: decision 80).
+function T.Pier(seconds, what, est)
+    if what == "every" then return format(T.PIER_EVERY, T.Time(seconds)) .. (est and "\n" .. T.TAG_TIMETABLE or "") end
     if what == "arrives" then return T.Lands(seconds, true) end
     local a = what == "aboutArrives"
     if a or what == "aboutLeaves" then

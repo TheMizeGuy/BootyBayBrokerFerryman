@@ -135,6 +135,7 @@ local function ChoreSink(what, value)
     M.Flush()
 end
 function M.Chore(kind, fn, arg, sink, cleanup)
+    if plan or chore then return false end      -- they share the Solver's and the Ground's arrays: one at a time
     choreArg, choreSink = arg, sink
     chore = ns.Work.Start(kind, fn, arg, ChoreSink, cleanup)
     return true

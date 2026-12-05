@@ -30,10 +30,7 @@ local function Go(kind, ref, uiMap, mx, my, title)
 end
 
 -- Picking on the map
-local function Disarm()
-    armed = false
-    lit:Hide()
-end
+local function Disarm() armed = false lit:Hide() end
 
 -- The button hides with the map and that ends the arming; armed with the map closed, it therefore lasts until
 -- the map has been shown and hidden again.
@@ -45,27 +42,36 @@ local function Arm()
     end
 end
 
-local function OnMapClick(map, mouse)
-    if mouse ~= "LeftButton" or not (armed or IsAltKeyDown()) or not Driver.Snapshot().options.planner then
+-- The spot under the cursor: under another addon's stitched map past the host's edge, the zone there (6.7); none
+-- where no zone takes it, said. A pin stands on the host: its spot is the host's.
+local function AtCursor(map, pin)
+    local uiMap, mx, my
+    if not pin then uiMap, mx, my = ns.Others.Cursor(map:GetMapID()) end
+    if uiMap == nil then return map:GetMapID(), map:GetNormalizedCursorPosition() end
+    if not uiMap then Say(T.E_STITCHED) end
+    return uiMap, mx, my
+end
+
+local function Click(map, mouse, pin)
+    if mouse ~= "LeftButton" or not (armed or ns.Others.Alt()) or not Driver.Snapshot().options.planner then
         return
     end
     Disarm()
-    local mx, my = map:GetNormalizedCursorPosition()
-    Go("point", 0, map:GetMapID(), mx, my, T.DEST_SPOT)
+    local uiMap, mx, my = AtCursor(map, pin)
+    if uiMap then Go("point", 0, uiMap, mx, my, T.DEST_SPOT) end
     return true
 end
+local function OnMapClick(map, mouse) return Click(map, mouse, false) end     -- the client adds the cursor's place
 
 -- A left click on one of the map's own pins never reaches the canvas handlers (MapCanvas_DataProviderBase.lua:233).
 local function OnPinAction(map, action, mouse)
     if action == MapCanvasMixin.MouseAction.Click then
-        return OnMapClick(map, mouse)
+        return Click(map, mouse, true)
     end
-    return mouse == "LeftButton" and (armed or IsAltKeyDown()) and Driver.Snapshot().options.planner == true
+    return mouse == "LeftButton" and (armed or ns.Others.Alt()) and Driver.Snapshot().options.planner == true
 end
 
-local function OnMapCursor()
-    return armed and "MAP_PIN_CURSOR" or nil
-end
+local function OnMapCursor() return armed and "MAP_PIN_CURSOR" or nil end
 
 local function Tip(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
@@ -131,14 +137,10 @@ local function CreateButton()
 end
 
 -- "Where to?"
-local function GoDoor(map)
-    Go("entrance", map, nil, nil, nil, Env.InstanceName(map))
-end
+local function GoDoor(map) Go("entrance", map, nil, nil, nil, Env.InstanceName(map)) end
 
 local function GoPin()
-    if not Env.Pin() then
-        return Say(T.E_NOPIN)
-    end
+    if not Env.Pin() then return Say(T.E_NOPIN) end
     Go("pin", 0, nil, nil, nil, T.DEST_PIN)
 end
 
@@ -151,13 +153,9 @@ local function GoParty(i)
     Go("party", i, nil, nil, nil, Env.Party(i) or format(T.MENU_PARTY_N, i))
 end
 
-local function Stop()
-    Say(Driver.Stop("hand") and T.STOPPED or T.NO_TRIP)
-end
+local function Stop() Say(Driver.Stop("hand") and T.STOPPED or T.NO_TRIP) end
 
-local function Options()
-    return ns.Options.Open() or Say(T.OPTIONS_COMBAT)
-end
+local function Options() return ns.Options.Open() or Say(T.OPTIONS_COMBAT) end
 
 local function Build(_, root)
     root:CreateTitle(T.MENU_TITLE)
@@ -397,8 +395,8 @@ function Ferryman_Key(action)
         M.Menu()
     elseif action == "CURSOR" then
         if WorldMapFrame:IsShown() and WorldMapFrame:IsCanvasMouseFocusOrPinFocus() then
-            local mx, my = WorldMapFrame:GetNormalizedCursorPosition()
-            Go("point", 0, WorldMapFrame:GetMapID(), mx, my, T.DEST_SPOT)
+            local uiMap, mx, my = AtCursor(WorldMapFrame)
+            if uiMap then Go("point", 0, uiMap, mx, my, T.DEST_SPOT) end
         else
             Say(T.E_CURSOR)
         end

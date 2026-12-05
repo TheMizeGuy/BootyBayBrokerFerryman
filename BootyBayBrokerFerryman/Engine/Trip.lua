@@ -11,7 +11,7 @@ M.END = 2
 M.WINDOW = 3
 
 local sqrt, min, max, huge = math.sqrt, math.min, math.max, math.huge
-local RIDE = { "flight", "boat", "tram", "lift", "portal" }
+local RIDE, TAG = { "flight", "boat", "tram", "lift", "portal" }, { [3] = "tram", [4] = "lift" }
 
 function M.Remount(cost, swim, land) return swim > 0 and max(0, min(cost.remount or 0, land * (1 / cost.vInside - 1 / cost.vLand))) or 0 end
 -- A walk's seconds at cost; f: the scale Ground.Reached put its yards up to their line by, whose time is the walk's
@@ -83,6 +83,13 @@ local function Measure(request, G, route, i, fwd, bwd, ground)
     return land, inside, swim, risk, s, id, f
 end
 
+-- A crossing's tag (3.9): unconfirmed, else untimed, else an estimated departure; guess (Net.Vessel's sixth): its
+-- shipped timetable is an estimate, said beside "every N min" and alone on a count.
+function M.VesselTag(likely, tt, guess)
+    if likely then return "unconfirmed" end
+    return not tt and (guess and "phaseEst" or "phase") or tt.tier == "about" and "estimate" or guess and "timetable" or false
+end
+
 function M.FromRoute(request, G, route, fwd, bwd, ground)
     local net, cost, t = request.net or ns.Net, request.cost, request.now
     local legs, n, riskSeconds, estimate, last = {}, 0, 0, false, false
@@ -134,20 +141,20 @@ function M.FromRoute(request, G, route, fwd, bwd, ground)
                     leg.hops[1], leg.hops[2] = p, q
                 end
             elseif kind == 2 then
-                local path, air = net.Vessel(ref)
+                local path, air, _, _, _, guess = net.Vessel(ref)
                 leg.kind, leg.ref, leg.vessel, leg.call = air and "zeppelin" or "boat", path, ref, G.call[k]
                 local u = G.u[k]
                 if net.UAt then u = net.UAt(G, k, t) end       -- the uncertainty reached at the pier
                 leg.tt, leg.u, leg.off, leg.est = u and G.tt[k] or false, u or 0, G.off[k], leg.est or not u
-                if not u then leg.seconds = G.sec[k] end
-                leg.tag = request.know.vessels[ref].runs == "likely" and "unconfirmed" or not leg.tt and "phase"
-                    or leg.tt.tier == "about" and "estimate"
+                -- untimed: the doubt is waited at the pier, so a retime finds the arrival the plan made
+                if not u then leg.seconds = G.sec[k]; leg.depart = leg.arrive - leg.seconds; leg.wait = leg.depart - t end
+                leg.tag = M.VesselTag(request.know.vessels[ref].runs == "likely", leg.tt, guess)
             elseif kind == 6 then
                 local cast = request.casts[ref]
                 leg.kind, leg.ref, leg.item = cast.kind, cast.spell, cast.item
                 leg.tag = cast.landing.est and "landing" or false
-            elseif kind ~= 3 then
-                leg.ref = ref
+            else     -- the tram and a lift say so where their measured row is an estimate (G.est)
+                leg.ref, leg.tag = kind == 3 and 0 or ref, leg.est and TAG[kind] or false
             end
         end
         if leg then
@@ -291,7 +298,7 @@ local function Segment(px, py, far, n, i, x, y)
     local near = stay and max(0, sqrt(least) - M.PASS / 2) ^ 2 or huge
     for k = i + 1, min(i + M.WINDOW, n - 1) do
         local d, v, w = Away(px[k], py[k], px[k + 1], py[k + 1], x, y)
-        off = min(off, d)
+        if d < off then off = d end
         if d < least and (d < near or far[k] <= foot) then
             at, least, u, e = k, d, v, w
         end
@@ -306,7 +313,8 @@ local function Segment(px, py, far, n, i, x, y)
     end
     if at > 1 then
         -- The player may walk back a stretch and still be on the trail.
-        off = min(off, least, (Away(px[at - 1], py[at - 1], px[at], py[at], x, y)))
+        local b = Away(px[at - 1], py[at - 1], px[at], py[at], x, y)
+        if least < off then off = least end; if b < off then off = b end
     end
     return at, u, least, off
 end
@@ -320,7 +328,7 @@ function M.Advance(trip, x, y)
         return 0
     end
     local px, py, far, n = wp.x, wp.y, wp.far, wp.n
-    local i, u, d, off = Segment(px, py, far, n, min(leg.i, n - 1), x, y)      -- an index on the last point: its stretch
+    local i, u, d, off = Segment(px, py, far, n, n - 1 < leg.i and n - 1 or leg.i, x, y)      -- an index on the last point: its stretch
     local away = off > M.PASS * M.PASS     -- beside no stretch at hand: at the end, it was reached by a shortcut
     local changed = i ~= leg.i
     leg.i, d = i, sqrt(d)
@@ -329,20 +337,23 @@ function M.Advance(trip, x, y)
     -- then by as much of the look as the foot point has come into that reach: beside a bend the arrow already
     -- leans round it, it cuts no corner from afar, and it never aims at a point nearer than BEND_AHEAD along
     -- the way but the end.
-    local at = far[i] + (far[i + 1] - far[i]) * u
+    -- The points before, at and after k ride in locals, each read once and moved one by one; the constants are read at
+    -- the call; no minimum in the look-ahead, in Segment's loops or in this function costs a call.
+    local at, turn, bend = far[i] + (far[i + 1] - far[i]) * u, M.TURN, M.BEND_AHEAD + d
     local look, k = M.LOOK + d, i + 1
-    while k < n and far[k] - at < look do
-        local dot = (px[k] - px[k - 1]) * (px[k + 1] - px[k]) + (py[k] - py[k - 1]) * (py[k + 1] - py[k])
-        if dot < M.TURN * (far[k] - far[k - 1]) * (far[k + 1] - far[k]) then
-            local s, reach = far[k] - at, M.BEND_AHEAD + d
-            look = s >= reach and s or s + (look - s) * (1 - s / reach)
+    local x0, y0, f0, x1, y1, f1 = px[i], py[i], far[i], px[k], py[k], far[k]
+    while k < n and f1 - at < look do
+        local x2, y2, f2 = px[k + 1], py[k + 1], far[k + 1]
+        if (x1 - x0) * (x2 - x1) + (y1 - y0) * (y2 - y1) < turn * (f1 - f0) * (f2 - f1) then
+            local s = f1 - at
+            look = s >= bend and s or s + (look - s) * (1 - s / bend)
         end
-        k = k + 1
+        x0 = x1; y0 = y1; f0 = f1; x1 = x2; y1 = y2; f1 = f2; k = k + 1
     end
-    local aim = min(at + look, far[n])
-    local len = far[k] - far[k - 1]
-    local t = len > 0 and (aim - far[k - 1]) / len or 1
-    local bx, by = px[k - 1] + (px[k] - px[k - 1]) * t, py[k - 1] + (py[k] - py[k - 1]) * t
+    local aim = at + look; if far[n] < aim then aim = far[n] end
+    local len = f1 - f0
+    local t = len > 0 and (aim - f0) / len or 1
+    local bx, by = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
     local last = aim >= far[n] or i == n - 1
     trip.off, trip.bendX, trip.bendY, trip.bendLast, trip.ahead, trip.foot = sqrt(off), bx, by, last, far[n] - aim, far[n] - at
     -- The end counts only once nothing of the trail but the end is ahead, no more than its reach of way is left, or

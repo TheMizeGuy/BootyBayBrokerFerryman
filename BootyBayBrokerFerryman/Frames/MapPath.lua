@@ -14,17 +14,26 @@ local px, py, pStart, pEnd, pKind, nPts, nPoly, tripPts = {}, {}, {}, {}, {}, 0,
 M.x, M.y, M.first, M.last, M.kind, M.n, M.m = px, py, pStart, pEnd, pKind, 0, 0
 local shape = { map = {}, first = {}, count = {}, x = {}, y = {} }
 local curMap, rLand, rTop, rLeft, rBottom, rRight, cw, ch = 0, false, 0, 0, 0, 0, 0, 0
+M.stitched = false      -- another addon's stitched map is shown: every point is placed by its call (6.4)
 
 -- The client's UiMapAssignment: a map with a rectangle shows that one landmass; the one without (Azeroth) shows
 -- each landmass as a rectangle of its own, which three conversions 1,000 yd apart give once (else: point by point).
-local fits = {}
+-- A landmass the map gives no place (asked at a point, past the map's edges or not) is a miss remembered for the map
+-- and landmass: no point of it is asked for again.
+local fits, missed = {}, {}
 local function Fit(landmass, x, y)
     local per = fits[curMap] or {}
     fits[curMap] = per
     if per[landmass] ~= nil then return per[landmass] end
-    local W = ns.Env.WorldToMap
+    local miss = missed[curMap]
+    if miss and miss[landmass] then return nil end
+    local W = ns.Env.MapPos
     local u, v = W(curMap, landmass, x, y)
-    if not u then return nil end
+    if not u then
+        miss = miss or {}
+        missed[curMap], miss[landmass] = miss, true
+        return nil
+    end
     local dx, dy = v < 0.5 and -1000 or 1000, u < 0.5 and -1000 or 1000
     local u2, v2 = W(curMap, landmass, x + dx, y + dy)
     local u3, v3 = W(curMap, landmass, x + dx, y)
@@ -36,23 +45,18 @@ end
 
 -- Whether the shown map places the points of landmass by arithmetic: by its rectangle, or by the one Fit gives from
 -- the point (x, y). A miss is remembered for the map and landmass, so asking again calls nothing.
-local missed = {}
 function M.Arith(landmass, x, y)
+    if M.stitched then return true end
     if rLand then return rLand == landmass end
-    local per, miss = fits[curMap], missed[curMap]
-    if per and per[landmass] ~= nil then return per[landmass] ~= false end
-    if miss and miss[landmass] then return false end
-    if Fit(landmass, x, y) then return true end
-    if fits[curMap][landmass] == nil then
-        miss = miss or {}
-        missed[curMap], miss[landmass] = miss, true
-    end
-    return false
+    return Fit(landmass, x, y) and true or false
 end
 
 local function ToCanvas(landmass, x, y)
     local mx, my
-    if landmass == rLand then
+    if M.stitched then
+        mx, my = ns.Others.Canvas(landmass, x, y)
+        if not mx then return nil end
+    elseif landmass == rLand then
         mx, my = (rLeft - y) / (rLeft - rRight), (rTop - x) / (rTop - rBottom)
     elseif rLand then
         return nil
@@ -208,7 +212,7 @@ end
 -- The polylines of legs trip.at to trip.n (none for a trip of false) on map uiMap, whose canvas is w by h units,
 -- then the side trail's.
 function M.Build(trip, uiMap, w, h, side)
-    curMap, cw, ch = uiMap, w, h
+    curMap, cw, ch, M.stitched = uiMap, w, h, ns.Others.Stitched()
     local lm, top, left, bottom, right = ns.Env.MapRect(uiMap)
     rLand = (lm and top ~= bottom and left ~= right) and lm or false
     rTop, rLeft, rBottom, rRight = top, left, bottom, right

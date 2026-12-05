@@ -44,7 +44,9 @@ end
 -- when there is no way. Without: every label, then false. nil when the work limit stopped it.
 local function Search(G, now, walks, ban, route, pause)
     if G.n > size then heap, size = ns.Heap.New(2 * G.n), G.n end
-    local W, S, h, Push, Pop = G.W, G.START, heap, ns.Heap.Push, ns.Heap.Pop
+    local W, S, h = G.W, G.START, heap
+    -- locals for the loops below; hp, hk, hx: the heap's arrays, popped and pushed in place as Heap.Pop and Heap.Push do
+    local lab, from, via, fly, slot, open, late, huge, hp, hk, hx = lab, from, via, fly, slot, open, late, huge, h.heap, h.key, h.pos
     local first, to, kind, tt, wait, sec = G.first, G.to, G.kind, G.tt, G.wait, G.sec
     local pad, risky, mass, toGoal, X, lnd = G.pad, walks.risky, G.mass, walks.goal, G.change == false and -1 or G.change or 0, G.landed
     local alt = ban.flightsAlt and G.alt
@@ -64,7 +66,22 @@ local function Search(G, now, walks, ban, route, pause)
         for i = 1, L.n do O[i], slot[L[i]] = L[i], i end
     end
     for p = 1, W do
-        if walks.start[p] and not (p == lnd and X < 0) then Reach(2 * p, now + walks.start[p] + (p == lnd and max(X, 0) or 0), sid, 0, huge) end
+        if walks.start[p] and not (p == lnd and X < 0) then
+            local q, a = 2 * p, now + walks.start[p] + (p == lnd and max(X, 0) or 0)
+            if a < lab[q] then
+                lab[q], from[q], via[q] = a, sid, 0
+                local i = hx[q]
+                if i == 0 then i = h.n + 1; h.n = i elseif a >= hk[q] then i = 0 end
+                while i > 1 do
+                    local parent = (i - i % 2) / 2
+                    local up = hp[parent]
+                    local ku = hk[up]
+                    if ku < a or (ku == a and up < q) then break end
+                    hp[i], hx[up], i = up, i, parent
+                end
+                if i > 0 then hp[i], hx[q], hk[q] = q, i, a end
+            end
+        end
     end
     if bound < huge then Reach(goal, bound, sid, 0, huge) end
     for k = first[S], first[S + 1] - 1 do     -- a cast lands as a ride does and, for a flight on, as a walk does
@@ -73,28 +90,61 @@ local function Search(G, now, walks, ban, route, pause)
     local chunk = min(M.POPS, cap - work)
     local left, found, nLate, hLate = chunk, nil, 0, 0
     while left > 0 do
-        local id, t = Pop(h)
-        if not id or id == goal then found = id and t or false break end
+        local n = h.n
+        if n == 0 then found = false break end
+        local id = hp[1]
+        hx[id], n = 0, n - 1
+        h.n = n
+        if n > 0 then
+            local e, i, c = hp[n + 1], 1, 2
+            local k = hk[e]
+            while c <= n do
+                local child = hp[c]
+                local kc = hk[child]
+                if c < n then
+                    local r = hp[c + 1]
+                    local kr = hk[r]
+                    if kr < kc or (kr == kc and r < child) then c, child, kc = c + 1, r, kr end
+                end
+                if k < kc or (k == kc and e < child) then break end
+                hp[i], hx[child], i, c = child, i, c, 2 * c
+            end
+            hp[i], hx[e] = e, i
+        end
+        local t = hk[id]
+        if id == goal then found = t break end
         left = left - 1
         local odd = id % 2
         local p, twin = (id + odd) / 2, id + 2 * odd - 1
         local O, at = open[mass[p]], slot[p]
-        local x = X ~= 0 and fly[p] and X or 0     -- what a flight from the ride's label costs more; -1: none leaves it (4.6.1)
-        if at > 0 and (odd == 0 or x == 0) then Shut(O, p, at) elseif at > 0 and x > 0 then nLate = nLate + 1; late[nLate] = p end
+        local x, lt = X ~= 0 and fly[p] and X or 0, lab[twin]     -- x: what a flight from the ride's label costs more; -1: none leaves it (4.6.1)
+        if at > 0 and (odd == 0 or x == 0) then local last = O[O.n]; O[at], slot[last], O.n = last, at, O.n - 1; slot[p] = 0 elseif at > 0 and x > 0 then nLate = nLate + 1; late[nLate] = p end
         while hLate < nLate and lab[2 * late[hLate + 1] - 1] + X <= t do     -- no walk that leaves X after the ride's label is queued
             hLate = hLate + 1; local q = late[hLate]; if slot[q] > 0 then Shut(open[mass[q]], q, slot[q]) end
         end
         -- The twin label, when it left no later (for a flight, the ride's + x), has already taken every ride from here.
-        local rides = lab[twin] > t or odd == 1 and lab[twin] == t
+        local rides, fx = lt > t or odd == 1 and lt == t, odd * x
         local flies = odd == 1 and x >= 0 and lab[twin] >= t + x or odd == 0 and (x < 0 or lab[twin] + x > t)
         if rides or flies then
+            local fl = flies and not alt
             for k = first[p], first[p + 1] - 1 do
-                local f = kind[k] == 1
-                if f and flies and not alt or rides and not f then
-                    local a, q = tt[k] and Arrive(G, k, t) or t + wait[k] + sec[k] + (f and odd * x or 0), 2 * to[k] - 1
+                local f = kind[k]
+                if f == 1 and fl or rides and f ~= 1 then
+                    local a, q = f == 1 and t + wait[k] + sec[k] + fx or tt[k] and Arrive(G, k, t) or t + wait[k] + sec[k], 2 * to[k] - 1
                     if a < lab[q] and not (lab[q + 1] < a and Been(id, q + 1, sid)) then
                         lab[q], from[q], via[q] = a, id, k
-                        if a < bound then Push(h, q, a) end
+                        if a < bound then
+                            local i = hx[q]
+                            if i == 0 then i = h.n + 1; h.n = i elseif a >= hk[q] then i = 0 end
+                            while i > 1 do
+                                local parent = (i - i % 2) / 2
+                                local up = hp[parent]
+                                local ku = hk[up]
+                                if ku < a or (ku == a and up < q) then break end
+                                hp[i], hx[up], i = up, i, parent
+                            end
+                            if i > 0 then hp[i], hx[q], hk[q] = q, i, a end
+                        end
                     end
                 end
             end
@@ -117,7 +167,16 @@ local function Search(G, now, walks, ban, route, pause)
                         lab[q] = a
                         if (a < lab[q - 1] or fly[q / 2] and (X < 0 or a < lab[q - 1] + X)) and a < bound then
                             from[q], via[q] = id, 0
-                            Push(h, q, a)
+                            local i = hx[q]
+                            if i == 0 then i = h.n + 1; h.n = i elseif a >= hk[q] then i = 0 end
+                            while i > 1 do
+                                local parent = (i - i % 2) / 2
+                                local up = hp[parent]
+                                local ku = hk[up]
+                                if ku < a or (ku == a and up < q) then break end
+                                hp[i], hx[up], i = up, i, parent
+                            end
+                            if i > 0 then hp[i], hx[q], hk[q] = q, i, a end
                         end
                     end
                 end

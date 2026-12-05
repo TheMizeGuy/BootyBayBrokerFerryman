@@ -80,7 +80,7 @@ end
 -- screen ends first, its field at the same height whatever is listed. True when the box was laid out anew.
 local function Place()
     local _, height = GetPhysicalScreenSize()
-    unit = 768 / (height * UIParent:GetEffectiveScale())
+    unit = 768 / ((height and height > 0 and height or 768) * UIParent:GetEffectiveScale())
     local w, h = UIParent:GetWidth(), UIParent:GetHeight()
     local x, y = Ledger.FramePos("find")
     if not x then

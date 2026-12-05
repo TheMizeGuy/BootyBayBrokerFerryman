@@ -109,7 +109,7 @@ function M.Locate(landmass, x, y, uiMap, indoors, prev, prevX, prevY, pause)
 end
 
 function M.Near(landmass, r1, r2) return Run(nil, P.Near, Mass(landmass), r1, r2) end
-function M.Indoors(landmass, r) return Run(nil, C.pieceAttr, Mass(landmass), r) % 2 == 1 end
+function M.Indoors(landmass, r, pause) return Run(pause, C.pieceAttr, Mass(landmass), r) % 2 == 1 end
 
 local function anchorRegion(a)
     for _, L in pairs(mass) do
@@ -120,7 +120,7 @@ local function anchorRegion(a)
     end
     return nil
 end
-function M.AnchorRegion(a) return Run(nil, anchorRegion, a) end
+function M.AnchorRegion(a, pause) return Run(pause, anchorRegion, a) end
 
 -- Whether two points of a landmass are too far apart for a spread to try a direct grid walk between them.
 function M.Apart(landmass, x1, y1, x2, y2)
@@ -196,11 +196,13 @@ local function nearest(L, x, y, maxYards, led)
     local G, cell = L.G, L.cell
     local u, v = (L.x0 - x) / cell, (L.y0 - y) / cell
     local R0, C0, sub = floor(u / G), floor(v / G), G / 4
-    local best, bu, bv, bd = nil, 0, 0, huge
+    local best, bu, bv, bd, pause = nil, 0, 0, huge, C.pause
     for ring = 0, floor(maxYards / (cell * G)) + 1 do
         if best and (ring - 1) * G * cell > bd then break end
         for dR = -ring, ring do
-            if led then C.spend(C.CHUNK) end     -- a row of a ring is a stretch of its own
+            -- a row of a ring is a stretch of its own, never counted by a bound (a look that keeps nothing would be refused at
+            -- every call), paused with its own pause and that pause put back: a call made meanwhile may have set another
+            if led then C.spend(C.CHUNK) elseif pause and not C.left then C.work = 0; pause(); C.pause = pause end
             for dC = -ring, ring do
                 if max(dR, -dR, dC, -dC) == ring then
                     local R, Cc = R0 + dR, C0 + dC
@@ -270,12 +272,16 @@ function M.Release(s) s.busy = false end
 
 function M.Begin(s, landmass, direction, cost)
     assert(direction == 1 or direction == -1, "Ferryman: walking.direction")
-    C.pause = s.pause
+    C.pause, C.fine = s.pause, false
     Sp.Begin(s, Mass(landmass), direction, cost)
 end
 function M.AddSource(s, region, x, y) C.pause = s.pause; Sp.AddSource(s, region, x, y) end
 function M.SetPoint(s, n, regions, x, y) Sp.SetPoint(s, n, regions, x, y) end
-function M.Advance(s, units) C.pause = s.pause; return Sp.Advance(s, units) end
+function M.Advance(s, units)     -- a search's first call gives the frame back before its start, its sources' joins made
+    C.pause = s.pause
+    if not s.started and C.pause and not C.left then C.work = 0; C.pause() end
+    return Sp.Advance(s, units)
+end
 function M.Frontier(s) return s.front end
 function M.Reached(s, id) C.pause = s.pause; return Tr.Reached(s, id) end
 
@@ -301,11 +307,11 @@ end
 -- Route, Refine, Detail, Survey and Shore share this object: one job runs at a time.
 local function Own(pause)
     own = own or Sp.New()
-    own.pause, C.pause = pause, pause
+    own.pause, C.pause, C.fine = pause, pause, false
     return own
 end
-local function Drain(s, pause)
-    while Sp.Advance(s, 64) do s.hits = 0; if pause then pause() end end
+local function Drain(s, pause, units)
+    while Sp.Advance(s, units or 64) do s.hits = 0; if pause then pause() end end
 end
 
 function M.Route(landmass, x1, y1, r1, x2, y2, r2, cost, wp, pause, limit)     -- r1, r2: a region or a list { n, [1..n] }
@@ -384,6 +390,7 @@ function M.Detail(landmass, wp, at, pause, drawn)
     local r, n, m = wp.r, wp.n, 0
     if not wp.raw then return 0 end
     Own(pause)
+    C.fine = true     -- a finer grain for its sights, ways past them and pulls taut (GroundWalks attach and via, GroundGrid funnel)
     local L, x, y = Mass(landmass), wp.x, wp.y
     for k = 1, n - 1 do
         s1[k], s2[k] = r[2 * k - 1] and Piece(L, r[2 * k - 1]), r[2 * k] and Piece(L, r[2 * k])
@@ -419,19 +426,22 @@ function M.Detail(landmass, wp, at, pause, drawn)
         Fill(wp, w)
         if drawn then drawn() end
     end
+    C.fine = false
     return w - n
 end
 
 function M.Survey(landmass, x, y, n, regions, cost, rows, pause)
     local s = Own(pause)
+    C.fine = true     -- its trails back from each anchor give the frame back finer (GroundTrail Reached)
     Sp.Begin(s, Mass(landmass), 1, cost)
     for i = 1, n do Sp.AddSource(s, regions[i], x, y) end
-    Drain(s, pause)
+    Drain(s, pause, 48)     -- a batch of the whole spread a stretch: smaller than a plan's 64
     local count = 0
     for a = 1, anchorN do
         local _, _, land, inside, swim, risk = Tr.Reached(s, a)
         if land then count = count + 1 end
         rows[4 * a - 3], rows[4 * a - 2], rows[4 * a - 1], rows[4 * a] = land or -1, inside or -1, swim or -1, risk or -1
     end
+    C.fine = false
     return count
 end

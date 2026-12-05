@@ -135,12 +135,15 @@ local function list(L, gid)
                     local qc = q % K
                     local xR, xC = ocr * K + (q - qc) / K, occ * K + qc
                     local yR, yC = xR + 1, se == 0 and xC + 1 or xC - 1
-                    local cu, cv = (xR + 1) * G, se == 0 and (xC + 1) * G or xC * G
-                    local _, _, _, xf = cellAt(L, xR, xC)
-                    local _, _, _, yf = cellAt(L, yR, yC)
-                    if xf and yf then
-                        if xf + px == gid then put(yf + py, cu, cv, cu, cv)
-                        elseif yf + py == gid then put(xf + px, cu, cv, cu, cv) end
+                    -- xf + px == gid puts gid in x's cell, and yf + py in y's: no other corner can touch it
+                    if xR == R and xC == Cc or yR == R and yC == Cc then
+                        local cu, cv = (xR + 1) * G, se == 0 and (xC + 1) * G or xC * G
+                        local _, _, _, xf = cellAt(L, xR, xC)
+                        local _, _, _, yf = cellAt(L, yR, yC)
+                        if xf and yf then
+                            if xf + px == gid then put(yf + py, cu, cv, cu, cv)
+                            elseif yf + py == gid then put(xf + px, cu, cv, cu, cv) end
+                        end
                     end
                     at(s, p)
                 end
@@ -249,9 +252,11 @@ local function readRaster(s, pos, wr, out)
 end
 P.readRaster = readRaster
 
--- the earliest portal of the piece being walked that the traced line crosses after t0, within tol fine cells
-local tr = {}
-local function traceCross(tr, other, a1, a2, b1, b2)
+-- the earliest portal of the piece being walked that the traced line crosses after t0, within tol fine cells; a
+-- trace's stamp: another trace made while this one paused in a listing took tr, and this one's portals are not read
+local tr, trStamp = {}, 0
+local function traceCross(stamp, other, a1, a2, b1, b2)
+    if stamp ~= tr.stamp then return end
     local su, sv, du, dv, tol = tr.su, tr.sv, tr.du, tr.dv, tr.tol
     local t, off
     if a1 == b1 and a2 == b2 then
@@ -283,11 +288,14 @@ end
 -- the piece the walker stands on at (u, v), followed from piece p at (pu, pv) along the straight line, or nil
 local function trace(L, p, pu, pv, u, v, tol, ind)
     if ind == nil then tr.ind = nil else tr.ind = ind and true or false end
-    tr.L, tr.su, tr.sv, tr.du, tr.dv, tr.tol, tr.t0 = L, pu, pv, u - pu, v - pv, tol, 0
+    trStamp = trStamp + 1
+    local stamp = trStamp
+    tr.L, tr.su, tr.sv, tr.du, tr.dv, tr.tol, tr.t0, tr.stamp = L, pu, pv, u - pu, v - pv, tol, 0, stamp
     local G = L.G
     for _ = 1, 64 do
         tr.best = nil
-        eachPortal(L, p, traceCross, tr)
+        eachPortal(L, p, traceCross, stamp)
+        if tr.stamp ~= stamp then return nil end
         local R, Cc = pieceCell(L, p)
         local tx = 1
         if tr.du > 0 then tx = min(tx, ((R + 1) * G - pu) / tr.du) elseif tr.du < 0 then tx = min(tx, (R * G - pu) / tr.du) end
@@ -317,7 +325,7 @@ local function off(L, p, u, v)
     return eu * eu + ev * ev
 end
 
-local function locate(L, x, y, indoors, prev, px, py, found)
+local function locate(L, x, y, indoors, prev, px, py, found, g)
     local traced, sure
     -- history is the previous look's only while the point and that look stand within the slip of its piece's cell
     if prev and (off(L, prev, (L.x0 - x) / L.cell, (L.y0 - y) / L.cell) > P.TRACE_SLIP * P.TRACE_SLIP
@@ -334,7 +342,7 @@ local function locate(L, x, y, indoors, prev, px, py, found)
         local _, h = hop(prev)
         hStamp[h], hKey[h], hVal[h] = hNow, prev, 0
         eachPortal(L, prev, notePrev, 1)
-        for i = 1, prevQ do eachPortal(L, prevL[i], notePrev, 2) end
+        for i = 1, prevQ do if lgen == g then eachPortal(L, prevL[i], notePrev, 2) end end
     end
     local bonus, cell, G, s = P.LOC_TRACED, L.cell, L.G, L.d.blocks
     local u, v = (L.x0 - x) / cell, (L.y0 - y) / cell
@@ -390,6 +398,8 @@ local function locate(L, x, y, indoors, prev, px, py, found)
         end
         if nc > 0 and ring >= 1 then break end
     end
+    -- a look made while this one paused took the scratch, which may hold another landmass's pieces: P.Locate redoes it
+    if lgen ~= g then return 0, nil, 0, false end
     -- the followed piece (or the previous one) is a candidate even where the raster names it nowhere
     local keep, keepScore = traced, -bonus
     if not traced and prev then keep, keepScore = prev, P.LOC_OTHER - 30 end
@@ -412,7 +422,7 @@ local function locate(L, x, y, indoors, prev, px, py, found)
         if mine[b] and own == n - 1 then own = n end
         if mine[b] == 2 and under == n - 1 then under = n end
         -- water's floor is its surface: a point under it may lie on the bank beside it, so the look is not sure
-        if mine[b] == 2 and under == n and P.DRY and pieceAttr(L, cand[b]) >= 2 then sure = false end
+        if mine[b] == 2 and under == n and P.DRY and lgen == g and pieceAttr(L, cand[b]) >= 2 then sure = false end
         score[b] = huge
     end
     return n, snap, under > 0 and under or own > 0 and own or n, sure and under > 0
@@ -426,7 +436,7 @@ function P.Locate(L, x, y, indoors, prev, px, py, found)
     repeat
         lgen = lgen + 1
         g = lgen
-        n, snap, own, sure = locate(L, x, y, indoors, prev, px, py, found)
+        n, snap, own, sure = locate(L, x, y, indoors, prev, px, py, found, g)
     until lgen == g
     return n, snap, own, sure
 end

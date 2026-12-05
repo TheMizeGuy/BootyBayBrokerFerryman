@@ -1,8 +1,9 @@
 local ADDON, ns = ...
 
 -- The loop (INTERFACES 5.5.16, 6.11) on the world map: dots along the whole closed way, under the trip's lines
--- and the side trail's dots, in a pool of lines of its own on MapTrail's frame. It does not subscribe: MapTrail lays
--- it when it draws and when the loop changes, and sets its thickness when a zoom settles.
+-- and the side trail's dots, in a pool of lines of its own on a frame of its own at the marks' level, under every pin
+-- of the client's. It does not subscribe: MapTrail lays it when it draws and when the loop changes, and sets its
+-- thickness when a zoom settles.
 local M = {}
 ns.MapLoop = M
 
@@ -13,28 +14,34 @@ M.PIXELS = 3            -- physical pixels thick
 M.ALPHA = 1
 M.n = 0                 -- the dots laid
 
-local sqrt, floor, min = math.sqrt, math.floor, math.min
-local lines, thickOf, on, made = {}, {}, {}, 0
+local sqrt, floor, min, huge = math.sqrt, math.floor, math.min, math.huge
+local lines, thickOf, on, made, holder = {}, {}, {}, 0, false
 
 local function Thickness(thick) return M.PIXELS * thick / ns.MapTrail.PIXELS end
 
 -- A dot from (x1, y1) to (x2, y2) in canvas units, t thick, unless both ends lie past one side of the canvas.
 local function Put(f, x1, y1, x2, y2, t, cw, ch)
     local lo, hi = -ns.MapTrail.MARGIN, 1 + ns.MapTrail.MARGIN
+    if ns.MapPath.stitched then lo, hi = -huge, huge end       -- the stitched map shows past the host
     if x1 < lo * cw and x2 < lo * cw or x1 > hi * cw and x2 > hi * cw or y1 < lo * ch and y2 < lo * ch
         or y1 > hi * ch and y2 > hi * ch then return end
     local k = M.n + 1
     M.n = k
     if k > made then
+        if not holder then      -- at the marks' level, the lowest of a pin of the client's: every one draws over a dot
+            holder = CreateFrame("Frame", "FerrymanMapLoop", WorldMapFrame:GetCanvas())
+            holder:SetAllPoints(f)
+            M.Level(holder)
+        end
         made = k
-        local c, line = ns.MapTrail.COLOR.side, f:CreateLine(nil, "BORDER")
+        local c, line = ns.MapTrail.COLOR.side, holder:CreateLine(nil, "BORDER")
         line:SetColorTexture(1, 1, 1, 1)
         line:SetVertexColor(c[1], c[2], c[3], M.ALPHA)
         lines[k], thickOf[k], on[k] = line, 0, true
     end
     local line = lines[k]
-    line:SetStartPoint("TOPLEFT", f, x1, -y1)
-    line:SetEndPoint("TOPLEFT", f, x2, -y2)
+    line:SetStartPoint("TOPLEFT", holder, x1, -y1)
+    line:SetEndPoint("TOPLEFT", holder, x2, -y2)
     if thickOf[k] ~= t then
         line:SetThickness(t)
         thickOf[k] = t
@@ -48,9 +55,11 @@ end
 -- The loop (3.10's loop, or false) on the map of MapPath's last build, thick the trip's line thickness: a dot every
 -- pitch along the whole closed way from its first point, the pitch widened evenly until the loop fits the pool; a
 -- point the map cannot place breaks it there. Only on a map that places its points by arithmetic: elsewhere each
--- would cost client calls. Dots not laid are hidden.
+-- would cost client calls. Dots not laid are hidden. f, MapTrail's frame, covers the canvas as the dots' own does.
 function M.Lay(f, loop, thick, cw, ch)
     M.n = 0
+    -- read at each laying: another addon may insert levels of its own under that one after the holder was made
+    if holder then M.Level(holder) end
     local n, P = loop and loop.n or 0, ns.MapPath
     if n > 0 and P.Arith(loop.landmass, loop.x[1], loop.y[1]) then
         local To, m, x, y, u = P.ToCanvas, loop.landmass, loop.x, loop.y, thick / ns.MapTrail.PIXELS
@@ -94,6 +103,14 @@ function M.Lay(f, loop, thick, cw, ch)
             lines[k]:Hide()
             on[k] = false
         end
+    end
+end
+
+-- The frame at the dig site's level as the map gives it now, moved only when it changed (6.11, 6.13).
+function M.Level(frame)
+    local level = WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel("PIN_FRAME_LEVEL_DIG_SITE")
+    if type(level) == "number" and frame:GetFrameLevel() ~= level then
+        frame:SetFrameLevel(level)
     end
 end
 

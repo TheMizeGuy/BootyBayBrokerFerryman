@@ -72,7 +72,7 @@ function M.Load(data, shapes, measured)
     for v, ve in ipairs(data.vessels) do
         local r, off = rows[ve.path], 0
         vRow[v], pathVessel[ve.path], vBase[v], vNC[v] = r, v, calls, #ve.calls / 3
-        vPrior[v] = type(r.ps) == "number" and r.ps > 0 and { period = r.period, sigma = r.ps } or false
+        local ps = type(r.ps) == "number" and r.ps > 0 and r.ps or r.cp == 3 and Clock.SIGMA_ESTIMATED; vPrior[v] = ps and { period = r.period, sigma = ps } or false
         for c = 1, vNC[v] do
             if c > 1 then off = off + r.rides[c - 1] + ve.calls[3 * c - 1] end
             legRide[calls + c], depOff[calls + c] = r.rides[c], off
@@ -132,10 +132,10 @@ function M.VesselShape(v, out) return ns.Bytes.Shape(SH.vessels[v], SH.quantum, 
 function M.BindPoint(k) local r = ME.binds[k]; return r.area, r.map, r.x, r.y end
 function M.FlightBonus(k) local r = D.flightBonus[k]; return r.spell, r.bonus end
 function M.Call(v, c) local cl = D.vessels[v].calls; return cl[3 * c - 2], cl[3 * c - 1], cl[3 * c] end
-function M.Vessel(v) local ve = D.vessels[v]; return ve.path, ve.air, ve.lap, ve.wait, vNC[v] end
+function M.Vessel(v) local ve = D.vessels[v]; return ve.path, ve.air, ve.lap, ve.wait, vNC[v], vRow[v].cp == 3 end
 function M.Service(v)
     local r, k = vRow[v], M.PERIOD_SLACK
-    local slack = max(r.period * k, vPrior[v] and vPrior[v].sigma or 0)
+    local slack = max(r.period * k, type(r.ps) == "number" and r.ps or 0)     -- a stated doubt; an estimate's default widens nothing
     return SERVICE[r.service] or "likely", r.faction, r.period, r.period - slack, r.period + slack, vPrior[v]
 end
 function M.Offset(v, c) return depOff[vBase[v] + (c or 1)] end -- seconds after call 1 leaves that call c leaves
@@ -213,9 +213,8 @@ local function Close(cl, know, fac, whatIf, pause)
     local Heap, learned, unread, chains = ns.Heap, know.learned or NONE, know.unread or NONE, know.chains or NONE
     local vF, hop, n = know.vFly, know.hopFlight, 0
     Hp = Hp or Heap.New(S)
-    for i = 1, S do
-        okF[i] = sKind[i] == 1 and sFac[i] % (2 * fac) >= fac and (learned[i] == true or (whatIf and unread[sMass[i]] == true))
-    end
+    for i = 1, S do okF[i] = sKind[i] == 1 and sFac[i] % (2 * fac) >= fac and (learned[i] == true or (whatIf and unread[sMass[i]] == true)) end
+    pause()     -- the flags of every stop are a stretch of their own, apart from the first master's search and row
     for a = 1, S do
         cl.first[a] = n + 1
         if okF[a] then
@@ -308,12 +307,12 @@ local function Rides(p, av, fac, know)
     local te = D.tram.entrances
     if (p == te[1] or p == te[2]) and not Avoided(av, "tram", 0) then
         Add(3, p == te[1] and te[2] or te[1], 0, M.TramWait(), M.TramRide() + 2 * ME.tram.walk[1] + 2 * know.loading,
-            0, false, false, 0, 0, 0)
+            0, ME.tram.walk[2] == 3, false, 0, 0, 0)
     end
     local k = p > S and floor((p - S + 1) / 2)
     local r = k and ME.links[k]
     if r and (p % 2 ~= S % 2 or r.both) and r.faction % (2 * fac) >= fac and not Avoided(av, LINK_KIND[r.mode + 3], k) then
-        Add(r.mode + 3, p % 2 ~= S % 2 and p + 1 or p - 1, k, r.wait, r.ride, 0, false, false, 0, 0, 0)
+        Add(r.mode + 3, p % 2 ~= S % 2 and p + 1 or p - 1, k, r.wait, r.ride, 0, r.mode == 1 and r.c == 3, false, 0, 0, 0)
     end
 end
 
@@ -392,7 +391,7 @@ function M.Graph(req, pause)
             local tt = kr and kr.tt
             vTT[v], vU[v] = false, 0
             tt = tt and Clock.View(tt, req.now, know.build, vPrior[v]); if tt then vTT[v], vU[v] = tt, tt.u end
-            vP[v], vEst[v] = P, runs == "likely" or not vTT[v] or vTT[v].tier == "about"
+            vP[v], vEst[v] = P, runs == "likely" or not vTT[v] or vTT[v].tier == "about" or row.cp == 3
         end
     end
     local bf, K, KA = know.boardFlight, 1, 1

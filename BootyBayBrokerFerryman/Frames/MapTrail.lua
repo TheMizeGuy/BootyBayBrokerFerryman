@@ -30,7 +30,7 @@ M.COLOR = {
     side = { 0.45, 0.82, 1 },       -- a lighter blue than a flight's, and dotted
 }
 
-local format, sqrt = string.format, math.sqrt
+local format, sqrt, huge = string.format, math.sqrt, math.huge
 
 local frame, provider, pinLevel
 local lines, lineKind, lineThick, lineOn, nLines, used = {}, {}, {}, {}, 0, 0
@@ -53,6 +53,7 @@ end
 -- the layer's sublevel 1, over the trip's lines.
 local function Segment(x1, y1, x2, y2, kind, cap)
     local lo, hiX, hiY = -M.MARGIN, (1 + M.MARGIN) * cw, (1 + M.MARGIN) * ch
+    if ns.MapPath.stitched then lo, hiX, hiY = -huge, huge, huge end      -- the stitched map shows past the host
     if (x1 < lo * cw and x2 < lo * cw) or (x1 > hiX and x2 > hiX)
         or (y1 < lo * ch and y2 < lo * ch) or (y1 > hiY and y2 > hiY) then
         return
@@ -277,7 +278,7 @@ end
 local function Moved()
     local canvas = WorldMapFrame:GetCanvas()
     return dirty or curMap ~= WorldMapFrame:GetMapID() or cw ~= canvas:GetWidth() or ch ~= canvas:GetHeight()
-        or thick ~= Thickness()
+        or thick ~= Thickness() or ns.MapPath.stitched ~= ns.Others.Stitched()
 end
 
 local function Draw()
@@ -403,6 +404,8 @@ local function Create()
     WorldMapFrame:AddDataProvider(provider)
 end
 
+-- The stitched map said its view came or went (Others): the trip, the side trail and the loop drawn again once.
+function M.Redraw() if frame and wanted then dirty = true; Draw() end end
 function M.OnChange(snap, what)
     -- The minimap's loop, side trail and another addon's marks first; a fault there never keeps the trip off the map.
     local ok, err = pcall(ns.MiniLoop.OnChange, snap, what)

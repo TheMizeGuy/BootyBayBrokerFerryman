@@ -10,6 +10,8 @@ M.MISS = 15
 M.SIGMA_TABLE = 0.005
 M.SIGMA_DEFAULT = 0.15
 M.STRIKES = 2
+-- Seconds a lap of doubt in a shipped period marked estimated that states none: over MISS - PHASE_U0, so one ride never counts it.
+M.SIGMA_ESTIMATED = 15
 -- Whether a timetable known only as an estimate is shown as one ("about"); false shows it untimed (decision 137).
 M.ESTIMATES = true
 -- Seconds after the last ride that a prior no ride has confirmed carries an estimate.
@@ -124,7 +126,7 @@ function M.Observe(tt, dep, now, build, prior, shipped, lo, hi)
     local miss, spread, period = dep - (tt.phase + laps * p), sigma * laps + 2 * u0, (dep - tt.phase) / laps
     local fits, own = abs(miss) <= max(M.MISS, spread), tt.sigma * laps + 2 * u0 <= tt.period / 4
     if laps <= 0 or was ~= build or spread > p / 4 or fits and not own then
-        if laps > 0 and was == build and fits and abs(miss) <= spread then tt.strikes, tt.sure = nil, prior and prior.period end
+        if laps > 0 and was == build and spread <= p / 4 and fits and abs(miss) <= spread then tt.strikes, tt.sure = nil, prior and prior.period end
         tt.phase, tt.seen = dep, now
         if laps <= 0 then return "refined", 0, 0 end
         return "anchored", laps, miss

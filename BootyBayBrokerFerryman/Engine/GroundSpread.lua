@@ -329,9 +329,9 @@ local function start(s)
                 end
             end
         end
-        if best then relax(s, s.T, best, -2) end
+        if best then relax(s, s.T, best, -2) end; if C.pause and not C.left then C.work = 0; C.pause() end
     end
-    -- near anchors with or without a point (the reference reader runs them after the point's own work too)
+    -- near anchors with or without a point, a stretch of their own (the reference reader runs them after the point's too)
     nearAnchors(s)
     for k = 1, sj.n do relaxJoin(s, k) end
 end

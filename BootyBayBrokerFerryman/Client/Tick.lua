@@ -46,7 +46,7 @@ function M.Docks(env)
     local faction = select(3, Env.Character())
     local can = env.ok and not (env.dead or env.taxi or env.instance and env.landmass ~= Net.TramMap or Senses.carried or Driver.loading)
     for v = 1, can and Net.VesselCount or 0 do
-        local kv, _, air, _, _, calls = know.vessels[v], Net.Vessel(v)
+        local kv, _, air, _, _, calls, est = know.vessels[v], Net.Vessel(v)
         for c = 1, kv.runs ~= "no" and select(2, Net.Service(v)) % (2 * faction) >= faction and calls or 0 do
             local a = Net.Call(v, c)
             local m, x, y = Net.Anchor(a)
@@ -57,7 +57,7 @@ function M.Docks(env)
                 if n > was or e.v ~= v or e.c ~= c then
                     place.anchor = Net.Call(v, c % calls + 1)
                     place.landmass, place.x, place.y = Net.Anchor(place.anchor)
-                    e.kind, e.name, e.v, e.c, e.a = air and "zeppelin" or "boat", Env.PlaceName(place), v, c, a
+                    e.kind, e.name, e.v, e.c, e.a, e.est = air and "zeppelin" or "boat", Env.PlaceName(place), v, c, a, est
                     Lead.Mark("state")
                 end
                 docks[n] = e
@@ -74,7 +74,7 @@ function M.Docks(env)
         if was ~= 1 or e.a ~= a then
             place.anchor = a == pA and eB or eA
             place.landmass, place.x, place.y = Net.Anchor(place.anchor)
-            e.kind, e.name, e.v, e.c, e.a = "tram", Env.PlaceName(place), 0, 0, a
+            e.kind, e.name, e.v, e.c, e.a, e.est = "tram", Env.PlaceName(place), 0, 0, a, false
             Lead.Mark("state")
         end
         docks[1], e.count, e.what, n = e, Net.TramPeriod() / 2, "every", 1
@@ -239,7 +239,8 @@ function TICK.waiting(env)
     -- Standing at the leg's far end, however the player got there, is having taken it (a lift, a portal).
     if gone > ns.Trip.PASS and Lead.Near(env, leg.to, Driver.RIDE_REACH) then return Lead.Next(env) end
     if gone > Driver.DECLINE_YARDS then
-        if leg.ref < 0 then Ledger.Strike(Lead.Request().know.portals[-leg.ref].key) end
+        -- struck once: the kind declined, the ticks before the new plan lands find the leg unwanted
+        if leg.ref < 0 and not Driver.Unwanted(leg) then Ledger.Strike(Lead.Request().know.portals[-leg.ref].key) end
         return Driver.Without(env, kind, 0)
     elseif leg.vessel > 0 then
         local period = Lead.Request().know.vessels[leg.vessel].period
@@ -254,7 +255,7 @@ function TICK.waiting(env)
             local u = tt and tt.u or 0
             leg.tt, leg.seconds, leg.u, leg.wait = tt, leg.seconds - leg.u + u, u, period / 2
             leg.arrive = leg.depart + leg.seconds
-            leg.tag = leg.tag == "unconfirmed" and leg.tag or not tt and "phase" or tt.tier == "about" and "estimate" or false
+            leg.tag = ns.Trip.VesselTag(leg.tag == "unconfirmed", tt, select(6, ns.Net.Vessel(leg.vessel)))
             leg.est = leg.tag and true or false
             local trip, e = snap.trip, snap.trip.swim and true or false
             for i = 1, trip.n do e = e or trip.legs[i].est end
@@ -267,7 +268,7 @@ function TICK.waiting(env)
         end
         if not (leg.tt or Lead.noShow) and snap.waited > period * (1 + Clock.SIGMA_DEFAULT) then
             Lead.noShow, snap.count, snap.countWhat = true, false, false
-            if leg.tag == "phase" then leg.tag = false end      -- "every N min, not timed yet" no longer holds
+            if leg.tag == "phase" or leg.tag == "phaseEst" then leg.tag = leg.tag == "phaseEst" and "timetable" end -- "every N min" no longer holds
             Lead.Mark("notice")
         end
     elseif CASTS[kind] and not env.combat then
@@ -327,6 +328,8 @@ end
 function M.Rows(env)
     local state = snap.state
     if snap.flyKind == "tram" and not (env.ok and env.landmass == ns.Net.TramMap) then M.Fly(env, true) end
+    -- landed untold, in every state but a flight leg's ride, whose own backstop is TICK.riding's
+    if snap.flyKind == "flight" and state ~= "riding" and env.ok and not env.taxi and env.still >= 0.5 then M.Fly(env, true) end
     if snap.flyTo and flyAt then snap.flyLeft = max(0, flyAt - env.now); Lead.Mark("tick") end
     if state ~= "walking" then offT = false end
     if state ~= "waiting" then coolT = false end
@@ -351,7 +354,7 @@ end
 
 -- 5.5.3: one read, then the Ledger and Senses, then the rows. The slow tick stands back in a second in
 -- which a fast one acted.
-function M.Run(isFast)
+local function Run(isFast)
     if isFast then
         fastRan = true
     elseif fastRan then
@@ -375,5 +378,11 @@ function M.Run(isFast)
     Lead.Chores(env)
     ns.Request.share = false
     Lead.Flush()
+end
+-- A tick that raises leaves no fact taken for the tick's and no look bounded by its share.
+function M.Run(isFast)
+    local ok, err = pcall(Run, isFast)
+    M.running, ns.Request.share = false, false
+    if not ok then error(err, 0) end
 end
 Lead.Wire(M.Run)

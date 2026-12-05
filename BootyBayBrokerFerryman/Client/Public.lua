@@ -60,12 +60,17 @@ local function Queue(call)
     end
 end
 
+-- A map a whole number from 1 to 2^31 - 1, and a source another addon may give: judged before any client call.
+local function Theirs(uiMapID, source)
+    return type(uiMapID) == "number" and uiMapID >= 1 and uiMapID <= WHOLE and uiMapID % 1 == 0
+        and type(source) == "string" and source ~= "" and #source <= 32 and not TAKEN[source]
+end
+
 local function Go(uiMapID, x, y, title, source)
     if Hidden(uiMapID, x, y, title, source) then return false end
     local numbers = type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1
-    if not numbers or type(uiMapID) ~= "number" then return false end
-    if title ~= nil and type(title) ~= "string" then return false end
-    if type(source) ~= "string" or source == "" or #source > 32 or TAKEN[source] then return false end
+    if not (numbers and Theirs(uiMapID, source)) then return false end
+    if title ~= nil and not (type(title) == "string" and not title:find("[%z\1-\31\127|]")) then return false end
     title = title ~= "" and title and Driver.Title(title) or nil
     if Mine() then return false end
     -- The same call again (an addon that asks every frame, or after its trip ended) is the trip it had.
@@ -74,21 +79,22 @@ local function Go(uiMapID, x, y, title, source)
     Queue({ uiMap = uiMapID, x = x, y = y, title = title, source = source })
     return true
 end
+-- A trip of the source's a detour or the run to the body set aside, at any depth.
+local function Aside(d, source)
+    d = d and d.resume
+    while d and d.source ~= source do d = d.resume end
+    return d
+end
 local function Stop(source)
     if Secret(source) then return false end
     local dest = Driver.Snapshot().dest
     local theirs = (dest and dest.source == source) or (pending and not pending.stop and pending.source == source)
-        or last[source]
+        or last[source] or Aside(dest, source)
     if type(source) ~= "string" or TAKEN[source] or not theirs then return false end
     Queue({ stop = true, source = source })
     return true
 end
 
--- A map a whole number from 1 to 2^31 - 1, and a source another addon may give: judged before any client call.
-local function Theirs(uiMapID, source)
-    return type(uiMapID) == "number" and uiMapID >= 1 and uiMapID <= WHOLE and uiMapID % 1 == 0
-        and type(source) == "string" and source ~= "" and #source <= 32 and not TAKEN[source]
-end
 -- A loop's points: a plain array of 6 to 4,000 numbers from 0 to 1, an even count and no hole, read raw; one that
 -- raises (a secret value in it) is refused.
 local function Judge(p)
@@ -264,11 +270,13 @@ function M.OnChange(snap)
     end
 end
 
--- The one entry point of the walking-data companions (INTERFACES 16.7): a landmass's first table is taken, however
--- its companion was loaded; Ground.Load judges it.
+-- The one entry point of the walking-data companions (INTERFACES 16.7): a landmass's first table of this Ferryman's own
+-- data (the digest Data/WalkingDigest.lua states) is taken, however its companion was loaded; Ground.Load judges it.
 ns.WalkData = {}
 local function WalkData(m, t)
-    if (m == 0 or m == 1) and type(t) == "table" and ns.WalkData[m] == nil then ns.WalkData[m] = t end
+    if Hidden(m, t) or m ~= 0 and m ~= 1 or type(t) ~= "table" or ns.WalkData[m] ~= nil then return end
+    local d = rawget(t, "digest")
+    if not Secret(d) and d == ns.WalkingDigest[m] then ns.WalkData[m] = t end
 end
 Ferryman = Frozen({ Go = Go, Stop = Stop, OnChange = OnChange, Trip = function() return trip end, WalkData = WalkData,
     Side = Side, SideStop = SideStop, SideLoop = SideLoop, SideSource = SideSource, SideArrow = SideArrow,

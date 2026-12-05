@@ -7,8 +7,8 @@ ns.Work = M
 M.SLICE_MS = 1.5
 M.COMBAT_SLICE_MS = 0.75
 M.STRETCH_MS = 0.5
--- a plan is the wait a player feels, and lasts well under a second: its slice is longer
-M.PLAN_SLICE_MS = 2.0
+-- a plan's: the one resume a slice may run past its end (STRETCH_MS) keeps a frame inside the 2 ms worst frame
+M.PLAN_SLICE_MS = 1.5
 M.PLAN_COMBAT_SLICE_MS = 1.0
 
 -- the stretch a slice allows for: the longest of the job's last WINDOW resumes, so one long resume is forgotten
@@ -124,7 +124,7 @@ local function Slice()
         if failed then
             Report(failed)
             if job.cleanup then
-                Call(job.cleanup)
+                Call(job.cleanup, failed)
             end
         end
     end

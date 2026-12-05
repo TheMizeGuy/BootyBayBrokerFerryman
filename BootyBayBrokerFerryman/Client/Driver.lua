@@ -54,10 +54,10 @@ local function OnRead(what, value)
     if what == "read" then read = value
     elseif what == "end" or what == "error" then
         Lead.Planned()
-        if what == "error" or not read then return Lead.Fail("error") end
-        local got = read
+        local got = what == "end" and read
         read = false
-        M.Locate(Env.Read(), got)
+        if got then M.Locate(Env.Read(), got) else Lead.Fail("error") end
+        Lead.Flush()
     end
 end
 function M.Locate(env, got)
@@ -203,9 +203,10 @@ OnPlan = function(what, value)
         if not old or snap.broken or better then
             shown, M.stale = value, false
             Lead.Adopt(value, planned, env)
-        elseif old == fromFirst then
+        elseif old == fromFirst and (state ~= "riding" or Prefix(old, value)) then
             shown = value
             Lead.Adopt(value, planned, env, Prefix(old, value))
+        elseif old == fromFirst then shown, M.stale, M.due = false, true, true     -- riding a leg the proven trip does not share
         elseif M.stale then M.due = true     -- riding: planned again once the trip leads on the ground
         end
     elseif what == "hearth" then
@@ -287,7 +288,13 @@ M.Go = Set     -- arguments 8 and 9 are for Facts' restoring only: when it was f
 M.Side, M.SideStop, M.Loop, M.LoopStop = ns.Side.Set, ns.Side.Clear, ns.Side.Loop, ns.Side.LoopStop  -- 5.5.15, 5.5.16
 M.Arrow, M.ArrowStop = ns.Side.Arrow, ns.Side.ArrowStop     -- 5.5.17
 function M.Stop(source)
-    local dest = snap.dest
+    local dest, d = snap.dest, snap.dest
+    -- the calling addon's trip a detour or the run to the body set aside, at any depth: taken out, what stood behind it
+    -- kept; the trip at hand goes on, and nothing of the stopped one comes back
+    while dest and source and source ~= "hand" and dest.source ~= source and d.resume do
+        if d.resume.source == source then d.resume = d.resume.resume or false; Save(dest); return true end
+        d = d.resume
+    end
     if not dest or (source and source ~= "hand" and dest.source ~= source) then return false end
     planned, fromFirst, shown = false, false, false
     if source == "hand" and dest.kind ~= "corpse" then ns.Guide.Stopped() end
@@ -390,8 +397,8 @@ end
 function M.Login(env)
     local Net, ok, err = ns.Net, ns.Net.Load(ns.Network, ns.NetworkShapes, ns.Measured)
     if not ok then return geterrorhandler()(err) end
-    local _, err = ns.Ground.Attach(ns.WalkData, Net.A, Net.build, Net.UseDrops())
-    if err then geterrorhandler()(err) end
+    local done, attached, why = pcall(ns.Ground.Attach, ns.WalkData, Net.A, Net.build, Net.UseDrops())
+    if not done or why then geterrorhandler()(done and why or attached) end
     local guid, realm, faction = Env.Character()
     Ledger.Login(guid, realm, faction, Env.Build())
     local d = Ledger.DiedIn()       -- a dead character's instance, else nothing, and anything else goes (C14)

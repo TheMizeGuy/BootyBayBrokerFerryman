@@ -14,7 +14,6 @@ M.ART = "Interface\\AddOns\\" .. ADDON .. "\\Art\\"
 
 local floor, huge, cos, sin = math.floor, math.huge, math.cos, math.sin
 local Marks, Env = ns.Marks, ns.Env
-local ROUND, SQUARE = M.ART .. "TrailMask.tga", M.ART .. "TrailMaskSquare.tga"
 local frame, canvas, mask
 local tex, tx, ty, made, used = {}, {}, {}, 0, 0
 local shown = false
@@ -105,14 +104,14 @@ local function View(lm, x, y, rot, r, w, sq)
     scale, ox, oy = w / 2 / r, x, y
     lastF, cosF, sinF = 0, scale, 0
     again = (r * M.MARGIN / 2) ^ 2
-    mask:SetTexture(sq and SQUARE or ROUND, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetTexture(ns.Others.Mask(sq, M.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
     for k = 1, made do tx[k] = false end
 end
 
 -- The view read again; the marks laid again when it, the sets or the landmass changed, or the player has walked
 -- MARGIN / 2 of the radius; then placed. A radius or width the client hides hides the marks.
 local function Relay(lm, x, y)
-    local rot, r, w, sq = Env.MinimapRotates(), Env.MinimapRadius(), Minimap:GetWidth(), Env.MinimapSquare()
+    local rot, r, w, sq = Env.MinimapRotates(), Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
     if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
     local new = rot ~= vRot or r ~= vR or w ~= vW or sq ~= vSq or lm ~= land
         or (x - ox) * (x - ox) + (y - oy) * (y - oy) > M.ROAM * M.ROAM * r * r

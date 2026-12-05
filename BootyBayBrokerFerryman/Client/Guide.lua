@@ -48,7 +48,8 @@ local Look
 local function Later() later = false Look() end
 -- One timer at a time for each: the next frame's look, and the end of a wait.
 local function Wait(seconds) if not later then later = true Env.After(seconds, Later) end end
-local function Soon() if not soon then soon = true Env.After(0, Look) end end
+-- RestedXP's calls on its arrow and window (the hooks stay) ask a look only while following is on; OnChange forces it
+local function Soon(force) if not soon and (was or force == true) then soon = true Env.After(0, Look) end end
 
 -- The look: its order fixes every rule's precedence (5.5.10).
 Look = function()
@@ -97,10 +98,16 @@ function M.OnChange(snapshot, what)
         hooksecurefunc(arrow, "Hide", Soon)
     end
     if on and not was then gMap, cMap, dismissed = -1, -1, false end
+    local fire = on or was      -- off, a look ends a followed trip once; then nothing is looked at
     was = on
-    Soon()
+    if fire then Soon(true) end
 end
 function M.Active() local o = Driver.Snapshot().options return M.present and o.followGuide == true and o.planner == true end
+-- Whether a pin at that map position is where RestedXP's arrow points now (within SAME): its own pin, set there.
+function M.Owns(uiMap, mx, my)
+    local map, x, y = Target(arrow and arrow.element)
+    return map and Same(map, x, y, uiMap, mx, my) or false
+end
 function M.Login()
     local a = type(RXPG_ARROW) == "table" and RXPG_ARROW
     M.present = a and type(a.SetShown) == "function" and type(a.Hide) == "function" and type(a.IsShown) == "function"

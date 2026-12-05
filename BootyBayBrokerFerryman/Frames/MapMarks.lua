@@ -19,6 +19,7 @@ local frame, scaled
 local holders, pins, hx, hy, made, used = {}, {}, {}, {}, 0, 0
 -- wanted: sets are applied and the option is on; heard: the rev of Marks the last publish acted on.
 local wanted, heard, drawnRev, dirty, curMap, cw, ch, scale = false, false, false, false, 0, 0, 0, 0
+local stitched = false  -- drawn on another addon's stitched map: the marks of the host's landmass, placed by its call
 
 local function Enter(pin)
     GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
@@ -65,8 +66,11 @@ end
 -- Every mark of the sets on the map shown, PINS at most; a holder whose mark has not moved is not set again. A map
 -- with no set computes nothing.
 local function Draw()
-    curMap, drawnRev, dirty = WorldMapFrame:GetMapID(), Marks.rev, false
-    local list = Marks.OnMap(curMap)
+    curMap, drawnRev, dirty, stitched = WorldMapFrame:GetMapID(), Marks.rev, false, ns.Others.Stitched()
+    -- read at each drawing: another addon may insert levels of its own under that one after the frame was made
+    ns.MapLoop.Level(frame)
+    scaled:SetFrameLevel(frame:GetFrameLevel() - 1)
+    local list = stitched and Marks.Land((ns.Env.MapRect(curMap))) or not stitched and Marks.OnMap(curMap)
     if not list then return Lay(0) end
     local canvas = WorldMapFrame:GetCanvas()
     cw, ch = canvas:GetWidth(), canvas:GetHeight()
@@ -76,15 +80,20 @@ local function Draw()
         local set = list[i]
         local x, y, top, left, label = set.x, set.y, set.top, set.left, set.label
         local sx, sy = cw / (left - set.right), ch / (top - set.bottom)
-        for j = 1, min(set.n, M.PINS - k) do
-            k = k + 1
-            if k > made then New(k) end
+        for j = 1, set.n do
             local cx, cy = (left - y[j]) * sx, (x[j] - top) * sy
-            if cx ~= hx[k] or cy ~= hy[k] then
+            if stitched then
+                cx, cy = ns.Others.Canvas(set.land, x[j], y[j])
+                cx, cy = cx and cx * cw, cy and -cy * ch
+            end
+            if k >= M.PINS then break end
+            if cx then k = k + 1 end
+            if cx and k > made then New(k) end
+            if cx and (cx ~= hx[k] or cy ~= hy[k]) then
                 holders[k]:SetPoint("CENTER", frame, "TOPLEFT", cx, cy)
                 hx[k], hy[k] = cx, cy
             end
-            pins[k].label = label
+            if cx then pins[k].label = label end
         end
     end
     Lay(k)
@@ -99,6 +108,7 @@ end
 local function Moved()
     local canvas = WorldMapFrame:GetCanvas()
     return dirty or curMap ~= WorldMapFrame:GetMapID() or cw ~= canvas:GetWidth() or ch ~= canvas:GetHeight()
+        or stitched ~= ns.Others.Stitched()
 end
 local function Refresh()
     if wanted and (drawnRev ~= Marks.rev or Moved()) then Draw() end
@@ -130,6 +140,12 @@ local function Create()
     provider.RefreshAllData, provider.OnMapChanged, provider.OnCanvasSizeChanged = Refresh, Refresh, Resized
     provider.RemoveAllData, provider.OnCanvasScaleChanged = Clear, OnScale
     WorldMapFrame:AddDataProvider(provider)
+end
+
+-- The stitched map said its view came or went (Others): drawn again once, now or when the map shows.
+function M.Redraw()
+    if not (frame and wanted) then return end
+    if WorldMapFrame:IsShown() then Draw() else dirty = true end
 end
 
 -- Called by MapTrail.OnChange with every publish.

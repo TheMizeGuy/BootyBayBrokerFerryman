@@ -1,8 +1,8 @@
-## Interface: 16001
+## Interface: 16001, 16002, 16100
 ## Title: BootyBayBroker Ferryman
 ## Notes: The fastest way from here to there, and an arrow to follow.
 ## Author: TheMizeGuy
-## Version: 0.12.3
+## Version: 0.12.6
 ## SavedVariables: FerrymanDB
 ## AddonCompartmentFunc: Ferryman_Key
 ## IconAtlas: FlightMasterFerry
@@ -29,6 +29,7 @@ Engine\Solver.lua
 Engine\Trip.lua
 Engine\Find.lua
 Client\Env.lua
+Client\Others.lua
 Client\Ledger.lua
 Client\Learn.lua
 Client\Seen.lua

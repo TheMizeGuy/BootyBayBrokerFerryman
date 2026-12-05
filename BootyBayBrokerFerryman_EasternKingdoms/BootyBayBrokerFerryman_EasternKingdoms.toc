@@ -1,8 +1,8 @@
-## Interface: 16001
+## Interface: 16001, 16002, 16100
 ## Title: BootyBayBroker Ferryman: Eastern Kingdoms ground data
 ## Notes: Where a character can walk and swim in Eastern Kingdoms. Ferryman loads it when a trip needs it.
 ## Author: TheMizeGuy
-## Version: 0.12.3
+## Version: 0.12.6
 ## LoadOnDemand: 1
 ## Dependencies: BootyBayBrokerFerryman
 

@@ -43,6 +43,7 @@ local headH = 0                  -- the header line's height the rows were laid 
 local clockMinute, clockText
 local skipped = {}               -- [kind .. ref] = the sentence of a leg declined from its row
 
+local function Lines(s) return s == "" and 0 or s:find("\n", 1, true) and 2 or 1 end   -- a tag's lines (T.Tag)
 local function Put(fs, text)
     if shown[fs] ~= text then
         shown[fs] = text
@@ -81,17 +82,16 @@ local function HeadText(snapshot)
     return T[STATE[state == "dead" and state or snapshot.reason]] or ""
 end
 
--- Under a leg's sentence: the departure while waited for, nothing while ridden, its tag or a long wait (now: current).
+-- Under a leg's sentence: the departure while waited for, nothing while ridden, a long wait and its tag under it (now: current).
 local function Under(snapshot, leg, now)
     if now and snapshot.state == "waiting" and snapshot.count then
-        return T.Pier(snapshot.count, snapshot.countWhat)
+        return T.Under(leg, snapshot.count, snapshot.countWhat)
     end
     if now and snapshot.state == "riding" then return "" end
     local tag, wait = T.Tag(leg), leg.kind ~= "walk" and (now and leg.depart - now or leg.wait) or 0
-    if tag == "" and wait >= M.WORTH then
-        return format(T.STEP_WAIT, T.Time(wait))
-    end
-    return tag
+    if wait < M.WORTH or leg.tag == "phase" or leg.tag == "phaseEst" then return tag end     -- a period says its own wait
+    wait = format(T.STEP_WAIT, T.Time(wait))
+    return tag == "" and wait or wait .. "\n" .. tag
 end
 
 local function OnClick(hit, button)
@@ -253,7 +253,7 @@ local function Fill(snapshot, numbersOnly)
                 end
                 local row = rows[i]
                 if numbersOnly then
-                    if not row or row.role ~= "leg" or row.k ~= k or (under == "") ~= (shown[row.sub] == "") then
+                    if not row or row.role ~= "leg" or row.k ~= k or Lines(under) ~= Lines(shown[row.sub] or "") then
                         return false
                     end
                 else
@@ -304,7 +304,7 @@ local function Place(options)
     local scale = options.stepsScale
     frame:SetScale(scale)
     local _, height = GetPhysicalScreenSize()
-    unit = 768 / (height * frame:GetEffectiveScale())
+    unit = 768 / ((height and height > 0 and height or 768) * frame:GetEffectiveScale())
     local w = Even(M.WIDTH)
     frame:SetSize(w, Even(M.HEADER))
     local x, y = Ledger.FramePos("steps")

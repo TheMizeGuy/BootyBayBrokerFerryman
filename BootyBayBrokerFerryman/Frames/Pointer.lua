@@ -40,6 +40,7 @@ local aside = false              -- the snapshot's arrow while the readout is it
 local riding = { kind = "flight", toName = "" }   -- the flight or deck under way, for T.Riding
 local shown, yardKey = {}, nil   -- [font string] = the text it shows; the half-yard line 1 was made for
 local bearing, fresh, tone = 0, true, nil  -- the eased bearing; snap it at the next look; the heading row shown
+local rot = nil                  -- the turn the two turned layers were last set to
 local art = {}                   -- [texture] = the file it shows
 
 local function Put(fs, text)
@@ -116,8 +117,11 @@ local function Lead(_, elapsed)
         bearing = bearing + off * (1 - exp(-elapsed / M.EASE))
     end
     local turn = (bearing - facing + PI) % TAU - PI
-    body:SetRotation(turn)
-    gloss:SetRotation(turn)
+    if turn ~= rot then
+        rot = turn
+        body:SetRotation(turn)
+        gloss:SetRotation(turn)
+    end
     local i = floor(abs(turn) / STEP + 0.5)
     if i ~= tone then
         Tone(i)
@@ -133,15 +137,17 @@ end
 
 local function Unit()
     local _, height = GetPhysicalScreenSize()
-    return 768 / (height * frame:GetEffectiveScale())
+    return 768 / ((height and height > 0 and height or 768) * frame:GetEffectiveScale())
 end
 
 -- The rung nearest the drawn size: never shrunk or stretched by more than the square root of two.
 local function Art(tex, name, px)
     local file = M.ART .. name .. (px < 45.25 and 32 or px < 90.5 and 64 or px < 181 and 128 or 256) .. ".tga"
     if art[tex] ~= file then
-        art[tex] = file
+        art[tex], rot = file, nil
         tex:SetTexture(file)
+        tex:SetTexelSnappingBias(0)         -- a new texture may bring the client's snapping back
+        tex:SetSnapToPixelGrid(false)
     end
 end
 
@@ -336,7 +342,7 @@ function M.OnChange(snapshot, what)
     elseif docks then
         local a, b = docks[1], docks.n > 1 and docks[2]
         Put(line1, b and format(T.DOCK_LINE, T.Dock(a), T.Pier(a.count, a.what)) or T.Dock(a))
-        Put(line2, b and format(T.DOCK_LINE, T.Dock(b), T.Pier(b.count, b.what)) or T.Pier(a.count, a.what))
+        Put(line2, b and format(T.DOCK_LINE, T.Dock(b), T.Pier(b.count, b.what)) or T.Pier(a.count, a.what, a.est))
     elseif guided then
         Put(line1, T.Step(leg, false, trip))
         Put(line2, T.Yards(snapshot.yards))
@@ -351,7 +357,7 @@ function M.OnChange(snapshot, what)
     elseif state == "waiting" then
         -- The one wait on a walk is at the flight master of a "go there first" trip.
         Put(line1, leg.kind == "walk" and T.ARROW_OPEN or T.Step(leg, false, trip))
-        Put(line2, snapshot.count and T.Pier(snapshot.count, snapshot.countWhat) or T.Tag(leg))
+        Put(line2, T.Under(leg, snapshot.count, snapshot.countWhat))
     else
         Put(line1, T.Riding(leg))
         Put(line2, T.Time(snapshot.left))

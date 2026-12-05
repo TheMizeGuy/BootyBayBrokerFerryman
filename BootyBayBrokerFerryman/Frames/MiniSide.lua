@@ -148,7 +148,7 @@ local function View(x, y, rot, r, w, sq)
     scale, ox, oy = w / 2 / r, x, y
     lastF, cosF, sinF = 0, scale, 0
     again = (r * M.MARGIN / 2) ^ 2
-    mask:SetTexture(M.ART .. (sq and "TrailMaskSquare.tga" or "TrailMask.tga"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetTexture(ns.Others.Mask(sq, M.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
     for k = 1, M.DOTS do slotN[k] = -1 end
     laidRev = false
 end
@@ -166,7 +166,7 @@ local function OnUpdate(_, elapsed)
             -- At rest the canvas goes to the nearest whole pixel of the screen: every dot is drawn as its art.
             still = false
             local cx, cy = frame:GetCenter()
-            if cx then
+            if not (Hidden(cx) or Hidden(cy)) then
                 canvas:SetPoint("CENTER", frame, "CENTER", Whole(cx + canX) - cx, Whole(cy + canY) - cy)
             end
         end
@@ -185,7 +185,7 @@ local function Update()
     -- these (6.12).
     local loop = snap.loop
     if loop and loop.source == side.source and ns.MiniLoop.laid > 0 then return Hide() end
-    local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Env.MinimapSquare()
+    local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
     if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
     local ph, eff = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
     local u = 768 / ((ph and ph > 0 and ph or 768) * (eff and eff > 0 and eff or 1))

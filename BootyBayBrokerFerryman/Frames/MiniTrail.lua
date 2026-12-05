@@ -43,6 +43,8 @@ local laidX, laidY, laidTrail, again, laid = 0, 0, false, 0, 0
 -- the player stood when it was drawn.
 local leadN, leadRX, leadRY, leadX, leadY = false, 0, 0, 0, 0
 
+local function Hidden(v) return issecretvalue(v) or v == nil end
+
 local function Hide()
     if not shown then return end
     shown, laidTrail, leadN = false, false, false     -- an ended trip's trail is not kept
@@ -274,7 +276,7 @@ local function View(x, y, rot, r, w, sq)
     scale, ox, oy = w / 2 / r, x, y
     lastF, cosF, sinF = 0, scale, 0
     again = (r * M.MARGIN / 2) ^ 2
-    mask:SetTexture(M.ART .. (sq and "TrailMaskSquare.tga" or "TrailMask.tga"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetTexture(ns.Others.Mask(sq, M.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
     for k = 1, M.BEADS do
         slotN[k], slotU[k] = 0, false
     end
@@ -303,7 +305,7 @@ local function OnUpdate(_, elapsed)
             -- At rest the canvas goes to the nearest whole pixel of the screen: every mark is drawn as its art.
             still = false
             local cx, cy = frame:GetCenter()
-            if cx then
+            if not (Hidden(cx) or Hidden(cy)) then
                 canvas:SetPoint("CENTER", frame, "CENTER", Whole(cx + canX) - cx, Whole(cy + canY) - cy)
             end
         end
@@ -326,8 +328,8 @@ Update = function(fresh, force)
     if not lm or lm ~= leg.from.landmass then return Hide() end
     if trail.raw then return end
     if fresh then
-        local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Env.MinimapSquare()
-        if not r or r <= 0 or not w or w <= 0 then return Hide() end
+        local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
+        if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
         -- The minimap's own scale changes without an event (Edit Mode), so the pixel is measured on each publish.
         local ph, eff = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
         local u = 768 / ((ph and ph > 0 and ph or 768) * (eff and eff > 0 and eff or 1))

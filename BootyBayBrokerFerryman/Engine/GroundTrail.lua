@@ -151,7 +151,10 @@ function Tr.Reached(s, id)
     hops = hops + 2
     while x do
         hops = hops + 1
-        if hops >= 16 then hops = 0; C.spend(1) end
+        if hops >= 16 then
+            hops = 0; C.spend(1)
+            if C.fine and C.work >= C.CHUNK / 2 and C.pause and not C.left then C.work = 0; C.pause() end     -- in a survey, every half grain
+        end
         local _, _, pr = stOf(s, x)
         if pr == -1 then
             local j, sj = hGet(s, x, "hs"), s.sj

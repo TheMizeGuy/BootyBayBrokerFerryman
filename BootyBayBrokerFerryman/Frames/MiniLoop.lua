@@ -285,16 +285,16 @@ local function Create()
 end
 
 -- A new view: the canvas starts anew at the player, and every dot is laid again at the view's pitch, the least that
--- sets a whole number of dots evenly round the loop.
-local function View(x, y, rot, r, w, sq)
+-- sets a whole number of dots evenly round the loop, turned for facing f (0 on a fixed map) as it is laid.
+local function View(x, y, rot, r, w, sq, f)
     vRot, vR, vW, vSq = rot, r, w, sq
     scale, ox, oy = w / 2 / r, x, y
-    lastF, cosF, sinF = 0, scale, 0
+    lastF, cosF, sinF = f, math.cos(f) * scale, math.sin(f) * scale
     local reach = r * (1 + Look.MARGIN) * (sq and 1.4143 or 1)      -- a square map shows its corners
     reach2, outer, again = reach * reach, reach + piece, (r * Look.MARGIN / 2) ^ 2
     count = floor(total * scale / pitchU)
     pitch = count > 0 and total / count or 0
-    mask:SetTexture(Look.ART .. (sq and "TrailMaskSquare.tga" or "TrailMask.tga"), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    mask:SetTexture(ns.Others.Mask(sq, Look.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
     Drop()
 end
 
@@ -314,7 +314,7 @@ local function OnUpdate(_, elapsed)
             -- At rest the canvas goes to the nearest whole pixel of the screen: every dot is drawn as its art.
             still = false
             local cx, cy = frame:GetCenter()
-            if cx then
+            if not (Hidden(cx) or Hidden(cy)) then
                 canvas:SetPoint("CENTER", frame, "CENTER", Whole(cx + canX) - cx, Whole(cy + canY) - cy)
             end
         end
@@ -328,7 +328,7 @@ local function OnUpdate(_, elapsed)
     dx, dy = x - ox, y - oy
     if dx * dx + dy * dy > Look.ROAM * Look.ROAM * vR * vR then
         -- the canvas has wandered far from where it started: anew at the player, every dot at once
-        View(x, y, vRot, vR, vW, vSq)
+        View(x, y, vRot, vR, vW, vSq, f)
         Begin(x, y)
         Pass(huge)
         if pk then Pass(huge) end
@@ -345,7 +345,7 @@ local function Update()
     if not (loop and snap.options.miniTrail) then return Hide() end
     local lm, x, y = ns.Env.Position()
     if not lm or lm ~= loop.landmass then return Hide() end
-    local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Env.MinimapSquare()
+    local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
     if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
     if not frame then Create() end
     local ph, eff = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
@@ -354,7 +354,7 @@ local function Update()
     if loop.rev ~= prep then Prepare(loop) end
     if u ~= unit then Art(u) end
     local f = rot and (ns.Env.Facing() or lastF) or 0
-    View(x, y, rot, r, w, sq)
+    View(x, y, rot, r, w, sq, f)
     mass = lm
     if not shown then
         shown = true

@@ -30,9 +30,9 @@ local pMap, pName, pX, pY, aMap = false, false, false, false, false
 -- L7: the creatures looked at this session that teach nothing (no title and no service named, or not friendly)
 local passed, nPassed = {}, 0
 
-local function Hidden(v) return v == nil or issecretvalue(v) end
+local function Hidden(v) return issecretvalue(v) or v == nil end
 local function Text(v) if not Hidden(v) and type(v) == "string" and v ~= "" then return (gsub(v, ";", ",")) end end
-local function Int(v, lo, hi) return type(v) == "number" and v % 1 == 0 and v >= lo and v <= hi end
+local function Int(v, lo, hi) return type(v) == "number" and not issecretvalue(v) and v % 1 == 0 and v >= lo and v <= hi end
 
 -- A stored string into f; false unless it has thirteen fields, the second to the eleventh numbers.
 local function Read(s)
@@ -52,9 +52,11 @@ local function Read(s)
     end
     return true
 end
+-- A record the next login's check (Valid) would drop is never written: what is learned is kept.
+local Valid, vClasses, vMaps = nil, {}, {}
 local function Write(store, key)
-    M.stamp = M.stamp + 1
-    store[key] = format(FIELDS, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13])
+    local s = format(FIELDS, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13])
+    if Valid(key, s, vClasses, vMaps) then M.stamp, store[key] = M.stamp + 1, s end
 end
 
 local LEARNABLE = { [5] = true, [6] = true, [7] = true, [8] = true, [10] = true, [17] = true, [20] = true, [21] = true,
@@ -67,7 +69,7 @@ local function Known(cache, fn, v)
     if ok == nil then ok = fn(v) ~= nil; cache[v] = ok end
     return ok
 end
-local function Valid(key, s, classes, maps)
+function Valid(key, s, classes, maps)
     if not (Read(s) and (Int(key, 1, M.SPOTS * 1e7 - 1) or type(key) == "string" and find(key, "^[kg]:"))) then
         return false
     end

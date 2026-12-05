@@ -285,7 +285,8 @@ local function attach(L, w, x, y, s)
     for k = 1, w.nm do if abs(w.u[k] - x) < 1e-6 and abs(w.v[k] - y) < 1e-6 then return k end end
     local bk, bd, any = 0, huge, false
     for k = 1, w.n do
-        C.spend(0.25)       -- a node's sight over the floor
+        C.spend(0.25)       -- a node's sight over the floor; in a walk's detail the frame back every 8: a sight reads quarters
+        if k % 8 == 0 and C.fine and C.pause and not C.left then C.work = 0; C.pause() end
         local dd = (w.u[k] - x) ^ 2 + (w.v[k] - y) ^ 2
         s[k] = looks(L, w, x, y, w.u[k], w.v[k])
         any = any or s[k]
@@ -336,6 +337,7 @@ local function via(w, a, b, au, av, bu, bv, p)
         if k == 0 then break end
         done[k] = true
         C.spend(n / 200)    -- a node settled: n sights read
+        if C.fine and C.work >= C.CHUNK / 2 and C.pause and not C.left then C.work = 0; C.pause() end     -- in a walk's detail, every half grain
         if b > 0 and sees(w, k, b) or b == 0 and sE[k] then
             local t = d + sqrt((u[k] - bu) ^ 2 + (v[k] - bv) ^ 2)
             if t < best then best, bk = t, k end
