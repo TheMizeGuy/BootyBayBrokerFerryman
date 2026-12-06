@@ -21,6 +21,8 @@ download its zip and unzip it into `Interface\AddOns` under your WoW Forever ins
 download the repository instead (Code, then Download ZIP) and copy the three folders inside it, not the outer
 `BootyBayBrokerFerryman-main` folder. Then type `/reload` in game, or start the game.
 
+Ferryman is also on [CurseForge](https://www.curseforge.com/wow/addons/bootybaybroker-ferryman); the file there is the same signed zip.
+
 ## Use
 
 - Alt-click a spot on the world map to plan a trip there.
