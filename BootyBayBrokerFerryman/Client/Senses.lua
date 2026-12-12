@@ -65,9 +65,18 @@ local LATER = {
 local H = {}
 function H.ADDON_LOADED(name) if name == ADDON then Emit("loaded") end end
 
+-- Each by itself: an event this client does not know raises, is told once, and the rest still register (decision 167).
+local function Listen(event, unit)
+    if unit then frame:RegisterUnitEvent(event, unit) else frame:RegisterEvent(event) end
+end
+local function Register(event, unit)
+    local ok, err = pcall(Listen, event, unit)
+    if not ok then geterrorhandler()(err) end
+end
+
 function H.PLAYER_LOGIN()
-    for _, event in ipairs(LATER) do frame:RegisterEvent(event) end
-    frame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    for _, event in ipairs(LATER) do Register(event) end
+    Register("UNIT_SPELLCAST_SUCCEEDED", "player")
     deadSeen = UnitIsDeadOrGhost("player") == true
     Emit("login")
 end

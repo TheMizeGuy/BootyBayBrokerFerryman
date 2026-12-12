@@ -177,6 +177,6 @@ Report them at https://github.com/TheMizeGuy/BootyBayBrokerFerryman/issues
 
 ## Licence
 
-All rights reserved. Copyright (c) 2026 TheMizeGuy. You may download the addon from here, install and run it, and
+All rights reserved. Copyright (c) 2026 Meipath LLC. You may download the addon from here, install and run it, and
 read its source; copying it elsewhere, publishing a changed version or using its code, artwork or data in another
 project needs written permission. The terms are in `LICENSE`.

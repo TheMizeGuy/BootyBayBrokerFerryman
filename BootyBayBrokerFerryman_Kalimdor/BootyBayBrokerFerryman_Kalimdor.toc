@@ -1,8 +1,8 @@
 ## Interface: 16001, 16002, 16100
 ## Title: BootyBayBroker Ferryman: Kalimdor ground data
 ## Notes: Where a character can walk and swim in Kalimdor. Ferryman loads it when a trip needs it.
-## Author: TheMizeGuy
-## Version: 0.12.6
+## Author: Meipath LLC
+## Version: 0.12.7
 ## LoadOnDemand: 1
 ## Dependencies: BootyBayBrokerFerryman
 
