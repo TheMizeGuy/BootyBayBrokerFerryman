@@ -1,8 +1,6 @@
 local ADDON, ns = ...
 
--- The finder's client half (INTERFACES 5.7): the index built when the box opens and dropped when it closes, a text
--- run as a find job, the estimates of every place and the plans of the listed rows asked of Lead, and the rows the
--- box draws. The box hands it the texts: no Client file reads them itself.
+-- The box supplies the texts and owns the lifetime of the search index (INTERFACES 5.7).
 local M = {}
 ns.Finder = M
 
@@ -403,11 +401,13 @@ function M.Close()
     Find.Reset()
 end
 
--- A keystroke: what was being planned for the old list is dropped, and the text is listed.
+-- Enter and clicks must stop choosing old results before the next frame runs the search.
 function M.Type(new)
     if not open or new == text then return end
-    text, rested, rest, proofWant, tries = new, false, M.REST, false, 0
+    text, rested, rest, proofWant, tries, rows.n = new, false, M.REST, false, 0, 0
     Lead.Quit(OnProof)
+    Put("hint", find(new, "%S") and T.FIND_SEARCHING or T.FIND_HINT)
+    Publish("rows")
     local env = Here()
     Query()
     if figWant then Lead.Chores(env) end

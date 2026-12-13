@@ -157,8 +157,8 @@ T.ARROW_OFF = "The arrow is hidden. /ferry arrow shows it again."
 T.FOLLOWGUIDE_ON = "Ferryman shows the way to RestedXP's next step."
 T.FOLLOWGUIDE_OFF = "Ferryman no longer follows RestedXP. /ferry guide turns it back on."
 
--- The finder: its rows, and the words a text is matched by beside the client's own
 T.FIND_HINT = "Type a place, a service or a name"
+T.FIND_SEARCHING = "Searching..."
 T.FIND_NONE_HERE = "None seen in %s yet"
 T.FIND_NONE = "None seen yet"
 T.FIND_NOTHING = "Nothing found"

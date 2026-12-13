@@ -86,23 +86,28 @@ local function Place()
     if not x then
         x, y = 0, h / 2 - M.Y - M.BUTTON / 2
     end
+    -- The saved centre may belong to a larger screen, even when the button is hidden.
+    local cap = floor(h / (2 * unit)) * unit
+    local radius = Even(M.BUTTON) / 2
+    y = max(radius - cap, min(cap - radius, Px(y)))
     if button and laidB ~= unit then
         laidB = unit
         LayButton()
     end
     if button and not dragging then
         button:ClearAllPoints()
-        button:SetPoint("CENTER", UIParent, "CENTER", Px(x), Px(y))
+        button:SetPoint("CENTER", UIParent, "CENTER", Px(x), y)
     end
     if not frame then return false end
-    local tall = M.FIELD + M.GAP + M.ROWS * M.ROW
-    local top = y - M.BUTTON / 2 - M.GAP
-    if top - tall < -h / 2 then
-        top = y + M.BUTTON / 2 + M.GAP + tall
+    local tall = Even(M.FIELD) + Px(M.GAP) + M.ROWS * Px(M.ROW)
+    local top = y - radius - Px(M.GAP)
+    if top - tall < -cap then
+        -- Snap the whole offset once, leaving a pixel clear even when every row rounded up.
+        top = y + radius + max(tall + unit, Px(M.FIELD + 2 * M.GAP + M.ROWS * M.ROW))
     end
-    local side = max(0, w / 2 - M.WIDTH / 2)
+    local side = max(0, floor(w / (2 * unit)) * unit - Even(M.WIDTH) / 2)
     frame:ClearAllPoints()
-    frame:SetPoint("TOP", UIParent, "CENTER", Px(max(-side, min(side, x))), Px(top))
+    frame:SetPoint("TOP", UIParent, "CENTER", max(-side, min(side, Px(x))), min(cap, top))
     if laidF == unit then return false end
     laidF = unit
     LayBox()

@@ -210,19 +210,31 @@ function M.Arrival(request, G, route, fwd, bwd, ground)
     return t + (request.goal.swim or 0) / request.cost.vSwim
 end
 
--- Solver.Estimate's figures: the least over the places of their earliest label and the line from there to each
--- point at the fastest speed (and the line from the start), in out[1..n]; false where nothing leads.
+-- Group reachable arrivals once per search. A point needs only its own landmass's list.
+local firstArrival, nextArrival, arrivalTime = {}, {}, {}
 local function Line(ax, ay, bx, by, v) return sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) / v end
 function M.Estimates(request, G, labels, out, pause)
     local st, pts, cost = request.start, request.points, request.cost
-    local v = max(cost.vLand, cost.vSwim)
+    local v, gx, gy = max(cost.vLand, cost.vSwim), G.x, G.y
+    for m in pairs(firstArrival) do firstArrival[m] = nil end
+    for p = G.W, 1, -1 do
+        if G.alight[p] and labels[p] < huge then
+            local m = G.mass[p]
+            nextArrival[p], firstArrival[m], arrivalTime[p] = firstArrival[m], p, labels[p] - request.now
+        end
+    end
     for i = 1, pts.n do
         local m, x, y, least = pts.mass[i], pts.x[i], pts.y[i], huge
         if (st.n > 0 or st.anchor == 0) and m == st.landmass then least = Line(st.x, st.y, x, y, v) end
-        for p = 1, G.W do
-            if G.alight[p] and G.mass[p] == m and labels[p] < huge then
-                least = min(least, labels[p] - request.now + Line(G.x[p], G.y[p], x, y, v))
+        local p = firstArrival[m]
+        while p do
+            local at = arrivalTime[p]
+            if at < least then
+                local dx, dy = gx[p] - x, gy[p] - y
+                local value = at + sqrt(dx * dx + dy * dy) / v
+                if value < least then least = value end
             end
+            p = nextArrival[p]
         end
         out[i] = least < huge and least
         if i % 8 == 0 then pause() end

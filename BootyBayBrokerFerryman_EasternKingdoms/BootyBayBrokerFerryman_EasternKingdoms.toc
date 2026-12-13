@@ -2,7 +2,7 @@
 ## Title: BootyBayBroker Ferryman: Eastern Kingdoms ground data
 ## Notes: Where a character can walk and swim in Eastern Kingdoms. Ferryman loads it when a trip needs it.
 ## Author: Meipath LLC
-## Version: 0.12.7
+## Version: 0.12.8
 ## LoadOnDemand: 1
 ## Dependencies: BootyBayBrokerFerryman
 
