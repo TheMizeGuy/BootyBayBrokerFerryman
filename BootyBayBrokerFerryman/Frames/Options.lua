@@ -46,6 +46,8 @@ local ROWS = {
     { "corpseRun", true },
     { "drivePin", false },
     { "arriveSound", false },
+    { "arrivalTimes", true },
+    { "shareTimes", false, under = "arrivalTimes" },
 }
 
 local category
@@ -144,7 +146,13 @@ local function Build()
                 made[key] = init
                 local under = row.under
                 if under and made[under] then
-                    init:SetParentInitializer(made[under], function() return Live()[under] end)
+                    init:SetParentInitializer(made[under], function()
+                        local options = Live()
+                        return options[under] and (key ~= "shareTimes" or options.planner)
+                    end)
+                    if key == "shareTimes" and made.planner and init.AddEvaluateStateCVar then
+                        init:AddEvaluateStateCVar("Ferryman_planner")
+                    end
                 end
             end
         end

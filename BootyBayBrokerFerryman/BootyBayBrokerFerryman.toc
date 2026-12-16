@@ -2,7 +2,7 @@
 ## Title: BootyBayBroker Ferryman
 ## Notes: The fastest way from here to there, and an arrow to follow.
 ## Author: Meipath LLC
-## Version: 0.12.8
+## Version: 0.12.9
 ## SavedVariables: FerrymanDB
 ## AddonCompartmentFunc: Ferryman_Key
 ## IconAtlas: FlightMasterFerry
@@ -30,6 +30,11 @@ Engine\Trip.lua
 Engine\Find.lua
 Client\Env.lua
 Client\Others.lua
+Client\Nearby.lua
+Client\DockMessages.lua
+Client\ArrivalSources.lua
+Client\ArrivalTimes.lua
+Client\TravelSamples.lua
 Client\Ledger.lua
 Client\Learn.lua
 Client\Seen.lua

@@ -50,6 +50,8 @@ end
 local function Chose(slot) FlushTaxi(); Emit("chose", slot) end
 
 local LATER = {
+    "CHAT_MSG_ADDON", "PLAYER_LEAVING_WORLD", "SHARD_TRANSFER", "SHARD_TRANSFER_IMMINENT", "SHARD_TRANSFER_CANCELLED",
+    "UNIT_PHASE", "UNIT_CONNECTION", "UNIT_AREA_CHANGED", "UNIT_NAME_UPDATE",
     "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
     "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED", "TAXI_NODE_STATUS_CHANGED",
     "HEARTHSTONE_BOUND", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "PLAYER_REGEN_DISABLED",
@@ -81,13 +83,23 @@ function H.PLAYER_LOGIN()
     Emit("login")
 end
 
-function H.PLAYER_LOGOUT() Emit("logout") end
+function H.CHAT_MSG_ADDON(...) ns.ArrivalTimes.Message(...) end
+function H.SHARD_TRANSFER_IMMINENT() ns.ArrivalTimes.Transfer(true) end
+function H.SHARD_TRANSFER() ns.ArrivalTimes.Transfer(false) end
+function H.SHARD_TRANSFER_CANCELLED() ns.ArrivalTimes.Transfer(false, true) end
+function H.UNIT_PHASE(unit) ns.ArrivalTimes.Unit(unit) end
+function H.UNIT_CONNECTION(unit) ns.ArrivalTimes.Check(unit) end
+H.UNIT_AREA_CHANGED, H.UNIT_NAME_UPDATE = H.UNIT_CONNECTION, H.UNIT_CONNECTION
+function H.PLAYER_LEAVING_WORLD() ns.ArrivalTimes.World(true) end
+function H.PLAYER_LOGOUT() ns.ArrivalTimes.World(true); Emit("logout") end
 function H.LOADING_SCREEN_ENABLED()
+    ns.ArrivalTimes.World(true)
     M.loading, pewLogin, pewReload, pewDone = true, false, false, false
     Emit("loadStart")
 end
 
 function H.PLAYER_ENTERING_WORLD(isLogin, isReload)
+    ns.ArrivalTimes.World(false)
     isLogin, isReload = isLogin == true, isReload == true
     -- the screen is still up (it comes down at LOADING_SCREEN_DISABLED): the walking data entered loads behind it
     if M.loading or isLogin or isReload then ns.Env.LoadEntered() end
@@ -100,6 +112,7 @@ function H.PLAYER_ENTERING_WORLD(isLogin, isReload)
 end
 
 function H.LOADING_SCREEN_DISABLED()
+    if M.loading and not (pewLogin or pewReload) then ns.ArrivalTimes.World(false) end
     if M.loading then
         M.loading, thaw = false, M.carried
         Emit("loadEnd", pewLogin, pewReload)
@@ -173,7 +186,7 @@ function M.Body()
     end
 end
 
-function H.PLAYER_REGEN_DISABLED() Emit("combat", true) end
+function H.PLAYER_REGEN_DISABLED() ns.ArrivalTimes.Clear(false); Emit("combat", true) end
 function H.PLAYER_REGEN_ENABLED() Emit("combat", false) end
 function H.TAXIMAP_OPENED()
     taxiDue = true
@@ -190,6 +203,7 @@ local function Zone()
     local t = ns.Env.Now()
     if t ~= zoneTime then
         zoneTime = t
+        ns.ArrivalTimes.Clear(false)
         Emit("zone")
     end
 end
@@ -217,8 +231,8 @@ local function Spells()
 end
 H.SPELLS_CHANGED, H.PLAYER_TALENT_UPDATE = Spells, Spells
 
-function H.ADDON_RESTRICTION_STATE_CHANGED() Emit("restricted") end
-function H.GROUP_ROSTER_UPDATE() Emit("party") end
+function H.ADDON_RESTRICTION_STATE_CHANGED() ns.ArrivalTimes.Clear(false); Emit("restricted") end
+function H.GROUP_ROSTER_UPDATE() ns.ArrivalTimes.Clear(false); Emit("party") end
 function H.PLAYER_TARGET_CHANGED() ns.Seen.Sight("target") end
 function H.UPDATE_MOUSEOVER_UNIT() ns.Seen.Sight("mouseover") end
 -- A service window: Seen learns who stands there (INTERFACES 5.8); the client still sends these five by themselves.

@@ -1,13 +1,12 @@
 local ADDON, ns = ...
 
--- The trip on screen: the snapshot the UI draws (INTERFACES 3.10), the two ticks, the jobs (one at a time),
--- the procedures the Driver's table uses (5.5.2), trails (5.5.8) and notices (5.5.5).
+-- The active trip, snapshot, ticks, jobs, trails and notices (INTERFACES 5.5).
 local M = {}
 ns.Lead = M
 
 local sqrt, min, floor = math.sqrt, math.min, math.floor
 local snap = { rev = 0, state = "idle", arrived = false, reason = false, dest = false, trip = false, leg = false,
-    busy = false, estimate = false, left = 0, yards = 0, count = false, countWhat = false, waited = 0, broken = false,
+    busy = false, estimate = false, left = 0, yards = 0, count = false, countWhat = false, countSource = false, waited = 0, broken = false,
     guideArrow = false, docks = { n = 0 }, notices = {}, nNotices = 0, declined = {}, nDeclined = 0, combat = false,
     options = {}, pinDriven = false, flyTo = false, flyLeft = false, flyKind = false, side = false, loop = false, arrow = false }
 M.snap = snap
@@ -39,9 +38,7 @@ local function Guard(fn, a, b, c)
     if not ok then geterrorhandler()(err) end
 end
 
----------------------------------------------------------------------------------------------------
 -- Publishing: one publish per event, named after its most important change
----------------------------------------------------------------------------------------------------
 local Notices
 function M.Subscribe(fn) subs[#subs + 1] = fn end
 function M.Mark(what)
@@ -76,9 +73,7 @@ function M.Flush()
     publishing = false
 end
 
----------------------------------------------------------------------------------------------------
 -- Ticks (5.5.3): none in idle but the dock watch's, a slow one otherwise, a fast one while the position changes
----------------------------------------------------------------------------------------------------
 local function Slow() Guard(Tick, false) end
 local function Fast() Guard(Tick, true) end
 function M.Wire(tick) Tick = tick end
@@ -106,14 +101,16 @@ function M.State(state, reason)
     M.Watch(state ~= "idle")
     M.watching = false
     if state ~= "idle" and state ~= "walking" then snap.docks.n = 0 end
+    if state ~= "waiting" and snap.countSource then
+        snap.count, snap.countWhat, snap.countSource = false, false, false
+        if snap.leg and snap.leg.tt and snap.leg.tt.source then M.Timetable(false) end
+    end
     snap.state, snap.reason = state, reason or false
     M.Mark("state")
 end
 
----------------------------------------------------------------------------------------------------
 -- Jobs. The plan job and at most one other run at a time: they share the Solver's and the Ground's arrays,
 -- so a plan cancels whatever else runs, and the rest is started again by need when nothing runs.
----------------------------------------------------------------------------------------------------
 function M.Cancel()
     local Work = ns.Work
     if plan then Work.Cancel(plan) end
@@ -156,9 +153,6 @@ function M.Chores(env)
     end
 end
 
----------------------------------------------------------------------------------------------------
--- Procedures (5.5.2)
----------------------------------------------------------------------------------------------------
 function M.Near(env, place, yards)
     return env.ok and env.landmass == place.landmass
         and (env.x - place.x) * (env.x - place.x) + (env.y - place.y) * (env.y - place.y) <= yards * yards
@@ -193,6 +187,7 @@ function M.Figures(env, advance)
         end
         snap.yards = sqrt((x - env.x) ^ 2 + (y - env.y) ^ 2) + ahead
     end
+    ns.Tick.Ahead(trip, env.now)
     ns.Trip.Retime(trip, env.now, env.x, env.y, M.Cost())
     snap.left = trip.arrive - env.now
     local save = Hearth()
@@ -202,7 +197,7 @@ end
 
 function M.Drop()
     snap.trip, snap.leg, snap.broken, snap.count, snap.countWhat, snap.left, snap.yards = false, false, false, false, false, 0, 0
-    snap.waited = 0
+    snap.waited, snap.countSource = 0, false
     req, M.reports.n, M.safer, M.hearth, M.openFlights, M.noShow = false, 0, false, false, false, false
     detail.trip, detail.leg, detail.wp, choreArg, ns.Driver.ashore.leg = false, false, false, false, false   -- nothing of the trip is kept
     for leg in pairs(tried) do tried[leg] = nil end
@@ -226,14 +221,30 @@ function M.Fail(reason)
     M.State("failed", reason)
 end
 
+-- Only the active leg borrows a dock estimate. Keep the ride itself unchanged when the uncertainty changes.
+function M.Timetable(tt, depart, now, target, margin)
+    local leg, trip, u = target or snap.leg, snap.trip, margin or tt and tt.u or 0
+    leg.tt, leg.seconds, leg.u = tt, leg.seconds - leg.u + u, u
+    leg.wait = tt and math.max(0, depart - now) or req.know.vessels[leg.vessel].period / 2
+    leg.depart = depart or leg.depart
+    leg.arrive = leg.depart + leg.seconds
+    leg.tag = ns.Trip.VesselTag(leg.tag == "unconfirmed", tt, select(6, ns.Net.Vessel(leg.vessel)))
+    leg.est = leg.tag and true or false
+    local e = trip.swim and true or false
+    for i = 1, trip.n do e = e or trip.legs[i].est end
+    trip.estimate = e
+    M.Mark("leg")
+end
+
 -- The wait of a ride begins where the player stands, now: reached early, it may leave earlier than planned.
 local function Wait(env)
     local w = M.wait
     w.landmass, w.x, w.y, w.at = env.ok and env.landmass, env.x, env.y, env.now
-    snap.waited, snap.count, snap.countWhat, M.noShow = 0, false, false, false
+    snap.waited, snap.count, snap.countWhat, snap.countSource, M.noShow = 0, false, false, false, false
     ns.Trip.Retime(snap.trip, env.now, env.x, env.y, M.Cost(), true)
-    snap.left = snap.trip.arrive - env.now
     M.State("waiting")
+    if snap.leg.kind == "zeppelin" then ns.Tick.Pier(env) end
+    snap.left = snap.trip.arrive - env.now
 end
 local function Arrive(env)
     local dest = snap.dest
@@ -293,15 +304,14 @@ function M.Adopt(trip, request, env, keep)
         -- a ride under way keeps the times it has; the legs after it follow them
         if snap.state == "riding" then leg.begun, leg.depart, leg.arrive = old.begun, old.depart, old.arrive end
         snap.leg = leg
+        if snap.state == "waiting" and leg.kind == "zeppelin" then ns.Tick.Pier(env) end
         if snap.state ~= "riding" or leg.begun then M.Figures(env, true) end
         return
     end
     M.Enter(env)
 end
 
----------------------------------------------------------------------------------------------------
 -- Trails (5.5.8): a trace for every walk leg the plan left without one; each trail as the ground walks it
----------------------------------------------------------------------------------------------------
 -- what a walk's end stands on as the plan took it: an anchor's region, else every piece of the end (the least walk)
 local function Region(place)
     local G, R, list = ns.Ground, ns.Request, { n = 0 }
@@ -372,9 +382,7 @@ local function ReadOn(env, pause, emit) ns.Request.pause = pause; ns.Request.Reg
 local function Read(env) return ns.Request.share == 0 and env.ok and M.Chore("read", ReadOn, env, function() Fast() end) end
 needs[1], needs[2], needs[3] = Read, Detail, Trace
 
----------------------------------------------------------------------------------------------------
 -- Notices (5.5.5), rebuilt before every publish that is more than a tick
----------------------------------------------------------------------------------------------------
 local function Put(key, a, b, act)
     if quiet and not KEPT[key] then return end
     local n = snap.nNotices + 1

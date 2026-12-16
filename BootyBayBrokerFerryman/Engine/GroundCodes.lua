@@ -63,34 +63,39 @@ end
 C.at, C.skip, C.rb, C.rg, C.rh = at, skip, rb, rg, rh
 function C.pos() return bp end
 
-local function huffTable(lengths)
-    local count, syms, fast, max = {}, {}, {}, 0
+-- One scratch array per landmass. Freeze the symbol prefix before reusing it for the fast lookup.
+local function huffTable(lengths, offset, width, scratch)
+    local count, n, max = {}, 0, 0
     for len = 1, 15 do count[len] = 0 end
-    for sym = 0, #lengths - 1 do
-        local len = byte(lengths, sym + 1)
+    for sym = 0, width - 1 do
+        local len = byte(lengths, offset + sym)
         if len > 0 then count[len] = count[len] + 1; if len > max then max = len end end
     end
     for len = 1, max do
-        for sym = 0, #lengths - 1 do if byte(lengths, sym + 1) == len then syms[#syms + 1] = char(sym) end end
+        for sym = 0, width - 1 do
+            if byte(lengths, offset + sym) == len then n = n + 1; scratch[n] = char(sym) end
+        end
     end
-    for v = 1, 512 do fast[v] = "\0" end
+    local syms = concat(scratch, "", 1, n)
+    for v = 1, 512 do scratch[v] = "\0" end
     local first, index = 0, 0
     for len = 1, math.min(max, 8) do
         for k = 0, count[len] - 1 do
             local code, rev = first + k, 0
             for i = 0, len - 1 do rev = rev + (floor(code / P2[len - 1 - i]) % 2) * P2[i] end
+            local symbol, size = char(byte(syms, index + k + 1)), char(len)
             for e = 0, P2[8 - len] - 1 do
                 local v = rev + e * P2[len]
-                fast[2 * v + 1], fast[2 * v + 2] = syms[index + k + 1], char(len)
+                scratch[2 * v + 1], scratch[2 * v + 2] = symbol, size
             end
         end
         index, first = index + count[len], (first + count[len]) * 2
     end
-    return { count = count, sym = concat(syms), max = max, fast = concat(fast) }
+    return { count = count, sym = syms, max = max, fast = concat(scratch) }
 end
-local function tables(str, n)
+local function tables(str, n, scratch)
     local t, w = {}, #str / n
-    for c = 0, n - 1 do t[c] = huffTable(str:sub(c * w + 1, c * w + w)) end
+    for c = 0, n - 1 do t[c] = huffTable(str, c * w + 1, w, scratch) end
     return t
 end
 
@@ -107,8 +112,9 @@ function C.New(d, key)
         local nd = x1 + x2 * 256
         if nd ~= NONE16 then L.anchorNode[a], L.nodeAnchor[nd], L.onIndex[a], L.nOn = nd, a, L.nOn, L.nOn + 1 end
     end
-    L.hFactor, L.hEdge, L.hPort = tables(d.hFactor, 8), tables(d.hEdge, 4), tables(d.hPort, 2)
-    L.hCount, L.hNport, L.hKind = tables(d.hCount, 2), huffTable(d.hNport), tables(d.hKind, 4)
+    local buf = {}
+    L.hFactor, L.hEdge, L.hPort = tables(d.hFactor, 8, buf), tables(d.hEdge, 4, buf), tables(d.hPort, 2, buf)
+    L.hCount, L.hNport, L.hKind = tables(d.hCount, 2, buf), huffTable(d.hNport, 1, #d.hNport, buf), tables(d.hKind, 4, buf)
     for f = 0, 31 do L.factor[f] = d.factorBase * d.factorStep ^ f end
     for c = 0, 254 do
         L.step[c] = c <= d.linkKnee and d.linkStep ^ c or d.linkStep ^ d.linkKnee * d.linkStep2 ^ (c - d.linkKnee)
@@ -192,7 +198,8 @@ C.spend = spend
 
 local function Make()
     made = true
-    for i = 1, (C.SLOTS + 1) * KKM do cInfo[i], cEdge[i], cRas[i] = -1, 0, 0 end
+    for i = 1, (C.SLOTS + 1) * KKM do cInfo[i] = -1 end
+    for i = 1, C.SLOTS * KKM do cEdge[i], cRas[i] = 0, 0 end
     for i = 0, 63 do index[i] = 0 end
     for sl = 0, C.SLOTS do      -- slot SLOTS stays empty: every cluster without ground reads as it, and takes none
         slotKey[sl], slotUse[sl], slotEnd[sl], slotN[sl], slotCorner[sl] = -1, 0, -1, -1, -1

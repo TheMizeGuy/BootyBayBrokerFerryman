@@ -163,6 +163,7 @@ local function Landed(env, anchor)
     end
     local base = yards and yards / (env.now - f.t) / (1 + bonus)
     if not (base and base >= 20 and base <= 45) then return end
+    ns.TravelSamples.Flight(f, env, anchor, bonus)
     local fly, bases = acct.fly or { samples = {}, bonus = {} }, {}
     acct.fly = fly
     Push(fly.samples, R(base * (1 + bonus), 0.01), 9)
@@ -198,13 +199,15 @@ local function Rode(env)
     local d, endT = Dist(env.landmass, env.x, env.y, ride.m, ride.x, ride.y), ride.endT
     if endT and not ride.walked and d < huge then endT = endT + min(2 * d / ride.vEnd, env.now - endT) end
     if not endT or Dist(sm, sx, sy, ride.m, ride.x, ride.y) > RIDE_END then return end
+    ns.TravelSamples.Vessel(ride, env, endT)
     local off = endT - ride.start - net.Ride(v, ride.call)
     S.acct.vessels[path] = Learned({ runs = true, off = R(off, 0.1) }, ((S.acct.vessels[path] or {}).n or 0) + 1)
     if off >= -M.RIDE_EARLY and off <= M.RIDE_LATE then
-        local tt = S.realm.phases[path] or C.New(P, C.Start(P, prior) / P, S.build)
+        local tt = ns.ArrivalTimes.Current(v) and S.realm.phases[path] or C.New(P, C.Start(P, prior) / P, S.build)
         local x = tt.phase and tt.build ~= S.build or nil
         S.realm.phases[path], tt.off = tt, nil
         Observed(path, env.now, x, C.Observe(tt, ride.start - net.Offset(v, ride.call), env.now, S.build, prior, P, lo, hi))
+        ns.ArrivalTimes.Rode(v, ride.call, ride.start, endT)
     else    -- the first ride off the table's time is passed over; a second in a row drops the timetable
         local tt = S.realm.phases[path]
         S.realm.phases[path] = tt and not tt.off and tt or nil
@@ -248,6 +251,7 @@ local function LoadEnd(env, isLogin, isReload)
 end
 
 function M.Note(fact, env, a, b)
+    ns.TravelSamples.Note(fact, env, a, b, S.bonus)
     local net, char = S.net, S.char
     if fact == "loadStart" then
         loading, loadT = true, env.now
@@ -282,6 +286,7 @@ function M.Note(fact, env, a, b)
         local c = v > 0 and net.CallAt(v, a)
         ride.v, ride.call, ride.to, ride.endT = v, c, c and c % select(5, net.Vessel(v)) + 1, false
         ride.start = c and env.now - (b or 2 * env.dt)
+        ns.ArrivalTimes.Boarded(ride.start)
     elseif fact == "dropped" and ride.start then
         Rode(env)
         ride.start = false
@@ -334,6 +339,7 @@ function M.Tick(env)
 end
 
 function M.Taxi(nodes, n)
+    ns.TravelSamples.Window()
     local net, char, set, cur, m = S.net, S.char, {}, nil, nil
     for k in pairs(slots) do slots[k] = nil end
     for i = 1, n do
@@ -356,9 +362,9 @@ function M.Taxi(nodes, n)
         local h, to, ids, whole = ns.Env.TaxiHops(nodes[i].slot, hops), slots[nodes[i].slot], {}, true
         for j = 1, h > 0 and h + 1 or 0 do ids[j], whole = slots[hops[j]] or 0, whole and slots[hops[j]] ~= nil end
         local s = table.concat(ids, " ")
-        if whole and h > 0 and to and nodes[i].state == "reachable" and ids[1] == cur and ids[h + 1] == to
-            and row[to] ~= s then
-            row[to] = Changed("flights") and s
+        if whole and h > 0 and to and nodes[i].state == "reachable" and ids[1] == cur and ids[h + 1] == to then
+            if h == 1 then ns.TravelSamples.Direct(nodes[i].slot, cur, to) end
+            if row[to] ~= s then row[to] = Changed("flights") and s end
         end
     end
     if cur then char.chains[cur] = row end
@@ -377,6 +383,10 @@ end
 -- Whether path's timetable is set aside for the session; set: a wait saw its estimated departure pass (5.5.11 P5).
 function M.Missed(path, set) if set and not missed[path] then missed[path] = Changed("vessels") end return missed[path] == true end
 local function Fin(v) return type(v) == "number" and v == v and v > -huge and v < huge end
+-- The longer Zephras stop invalidates earlier phases as well as periods, including those in zone copies.
+local function CurrentSchedule(path, tt)
+    return ns.Clock.Valid(tt) and (path ~= 11457 or (tonumber(tt.build:match("%d+$") or "") or 0) >= 71346)
+end
 -- A saved timetable tt of path p, whether it is kept (Ledger's validation). One an older version saved with the zone
 -- copies it was learned on (at) and other copies' timetables (alt) becomes one: its phase, seen, count and build the
 -- latest seen's, its period and sigma the surest valid one's. A timetable the rides never refined takes the shipped
@@ -385,11 +395,11 @@ function M.One(phases, p, tt, v)
     local C, all, last, sure = ns.Clock, { tt }, nil, nil
     for _, a in ipairs(type(tt) == "table" and type(tt.alt) == "table" and tt.alt or {}) do all[#all + 1] = a end
     for _, a in ipairs(all) do
-        local ok = C.Valid(a) and a.phase
+        local ok = CurrentSchedule(p, a) and a.phase
         last = ok and (not last or a.seen > last.seen) and a or last
         sure = ok and (not sure or a.sigma < sure.sigma) and a or sure
     end
-    if not last then return C.Valid(tt) and not tt.alt and tt.phase == false end
+    if not last then return CurrentSchedule(p, tt) and not tt.alt and tt.phase == false end
     tt = #all > 1 and { period = sure.period, sigma = sure.sigma, phase = last.phase, seen = last.seen, count = sure.count,
         build = last.build } or tt
     tt.at, tt.alt, phases[p] = nil, nil, tt

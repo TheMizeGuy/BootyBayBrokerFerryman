@@ -103,6 +103,7 @@ function M.Load(data, shapes, measured)
     M.SpellCount, M.EntranceCount, M.PlaceCount, M.BASE_RUN = #data.spells, #data.entrances, #pl / 12, measured.move.run[1]
     M.FlightBonusCount, M.BASE_SWIM = type(data.flightBonus) == "table" and #data.flightBonus or 0, measured.move.swim[1]
     M.TramMap = data.tram.map
+    M.TramEndsEst, M.TramWalkEst = tr.c == 3, tr.walk[2] == 3
     CL.know, CA.know, Hp = false, false, false
     return true
 end
@@ -289,7 +290,6 @@ local function Add(kind, to, ref, wait, sec, off, est, tt, u, c, d)
     bK[bn], bT[bn], bR[bn], bW[bn], bS[bn], bO[bn], bE[bn], bTT[bn], bU[bn], bC[bn], bD[bn], bI[bn] =
         kind, to, ref, wait, sec, off, est, tt, u, c, d, bn
 end
-
 -- Gathers the crossings, tram, lifts and portals that leave anchor p.
 local function Rides(p, av, fac, know)
     for v = 1, #D.vessels do
@@ -307,7 +307,7 @@ local function Rides(p, av, fac, know)
     local te = D.tram.entrances
     if (p == te[1] or p == te[2]) and not Avoided(av, "tram", 0) then
         Add(3, p == te[1] and te[2] or te[1], 0, M.TramWait(), M.TramRide() + 2 * ME.tram.walk[1] + 2 * know.loading,
-            0, ME.tram.walk[2] == 3, false, 0, 0, 0)
+            0, M.TramWalkEst or M.TramEndsEst, false, 0, 0, 0)
     end
     local k = p > S and floor((p - S + 1) / 2)
     local r = k and ME.links[k]
@@ -394,11 +394,12 @@ function M.Graph(req, pause)
             vP[v], vEst[v] = P, runs == "likely" or not vTT[v] or vTT[v].tier == "about" or row.cp == 3
         end
     end
-    local bf, K, KA = know.boardFlight, 1, 1
+    local bf, K, KA, est = know.boardFlight, 1, 1, know.flightEst
+    if est == nil then est = ME.flight.speed[2] == 3 or ME.flight.takeoff[2] == 3 end
     for p = 1, n do
         G.first[p] = K; if alt then alt.first[p] = KA end
         if p <= S and sKind[p] == 1 and not Avoided(av, "flight", sRef[p]) then
-            for j = CL.first[p], CL.first[p + 1] - 1 do Add(1, CL.to[j], 0, bf, CL.sec[j], 0, false, false, 0, 0, 0) end
+            for j = CL.first[p], CL.first[p + 1] - 1 do Add(1, CL.to[j], 0, bf, CL.sec[j], 0, est, false, 0, 0, 0) end
             for j = alt and CA.first[p] or 1, alt and CA.first[p + 1] - 1 or 0 do -- the what-if's masters get walks too
                 alt.to[KA], alt.wait[KA], alt.sec[KA], KA = CA.to[j], bf, CA.sec[j], KA + 1
                 G.board[p], G.alight[CA.to[j]] = true, true

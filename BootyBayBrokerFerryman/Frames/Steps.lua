@@ -43,12 +43,20 @@ local headH = 0                  -- the header line's height the rows were laid 
 local clockMinute, clockText
 local skipped = {}               -- [kind .. ref] = the sentence of a leg declined from its row
 
-local function Lines(s) return s == "" and 0 or s:find("\n", 1, true) and 2 or 1 end   -- a tag's lines (T.Tag)
 local function Put(fs, text)
     if shown[fs] ~= text then
         shown[fs] = text
         fs:SetText(text)
     end
+end
+
+-- A source label can wrap even when the text has no line break.
+local function Fits(fs, text)
+    if shown[fs] == text then return true end
+    if shown[fs] == "" or text == "" then return false end
+    local h = fs:GetStringHeight()
+    Put(fs, text)
+    return fs:GetStringHeight() == h
 end
 
 local function Px(v)
@@ -85,7 +93,7 @@ end
 -- Under a leg's sentence: the departure while waited for, nothing while ridden, a long wait and its tag under it (now: current).
 local function Under(snapshot, leg, now)
     if now and snapshot.state == "waiting" and snapshot.count then
-        return T.Under(leg, snapshot.count, snapshot.countWhat)
+        return T.Under(leg, snapshot.count, snapshot.countWhat, snapshot.countSource)
     end
     if now and snapshot.state == "riding" then return "" end
     local tag, wait = T.Tag(leg), leg.kind ~= "walk" and (now and leg.depart - now or leg.wait) or 0
@@ -253,7 +261,7 @@ local function Fill(snapshot, numbersOnly)
                 end
                 local row = rows[i]
                 if numbersOnly then
-                    if not row or row.role ~= "leg" or row.k ~= k or Lines(under) ~= Lines(shown[row.sub] or "") then
+                    if not row or row.role ~= "leg" or row.k ~= k or not Fits(row.sub, under) then
                         return false
                     end
                 else

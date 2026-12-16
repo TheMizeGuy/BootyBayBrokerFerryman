@@ -47,17 +47,19 @@ Ferryman is also on [CurseForge](https://www.curseforge.com/wow/addons/bootybayb
   for this trip, and clicking the "Skipped" line brings it back.
 - Drag the arrow by any part of it, the arrow or its two lines, to move it; right-click it, or click the red X on
   the steps, to end the trip.
-- Standing within 60 yd of a boat or zeppelin dock, with no trip or on the way to it, the arrow's two lines show
-  where it goes and what it does next there, counted down to the second once Ferryman has timed a ride of it:
-  "arrives in 48 sec", "boarding, leaves in 3:20", "leaving now". Later, while the timetable is only an estimate,
-  in whole minutes: "leaves in about 3 min", "leaves any moment". Before any ride, "every 5 min, not
-  timed yet", which never counts: ride it once and the times are known. On the deck the lines say "On the boat to
-  Powderfuse Port" over "arrives in 1:13".
-- Ferryman keeps one timetable a boat and realm, across days, restarts and new game builds: rides close together
-  sharpen it, a later one keeps it on that ride's departure, and one that does not fit starts it again. On a new game build it is an estimate until
-  you ride once on that build. Where the addon's data carries a measured period for the route, a single ride keeps
-  an estimate for about two weeks; on the other routes for about four hours. The realm runs several copies (layers)
-  of each zone; the game gives no way to tell which you are on, and Ferryman does not try.
+- Within 60 yards of a boat or zeppelin dock, the arrow shows the next stop and what happens here next.
+  A countdown like "boarding, leaves in 3:20" requires a recent, reliable timing from your own rides.
+  An estimate reads "leaves in about 3 min" or "leaves any moment". Without a usable time you see
+  "every 5 min, not timed yet". On deck, the countdown follows the ride you actually took.
+- Airships and zeppelins may run at different times on different layers of a zone. At the dock, look for
+  "arrives in about 2 min (nearby)" from a player Ferryman can see at that landing, or "(community)" from
+  another addon's timetable. Ferryman cannot identify your layer with certainty. A report can change the
+  wait and your trip's arrival time while you stand there. It never confirms that you can board.
+- If the game reports a layer change, Ferryman drops the earlier reports and sets aside the airship
+  times it learned on the previous layer. Each route can use its saved timing again after you ride it
+  on the new layer. While you wait, fresh reports at the landing may still give you an estimate.
+- Ferryman learns one timetable per vessel and realm from your rides. It survives restarts and becomes an
+  estimate on another game build. A change to the route's schedule can invalidate it.
 - On any flight, the arrow's two lines show where it lands and when: "Flying to Lakeshire" over "lands in 2:05",
   through a middle stop too.
 - Inside the Deeprun Tram, the arrow's two lines show where the platform's train goes and how often one leaves:
@@ -113,6 +115,7 @@ Ferryman is also on [CurseForge](https://www.curseforge.com/wow/addons/bootybayb
 | `/ferry options` | opens the options (in combat they open when the fight ends) |
 | `/ferry learned` | prints what Ferryman has learned |
 | `/ferry learned forget [fact]` | forgets one fact (its key is printed in brackets), or `all` |
+| `/ferry learned forget travel` | clears recent travel timings on this device and keeps your learned routes and timetables |
 | `/ferry steps`, `/ferry arrow` | shows or hides the steps, the arrow |
 | `/ferry guide` | turns following RestedXP's next step on or off |
 | `/ferry pin` | plans a trip to your map pin |
@@ -138,6 +141,25 @@ safer ways, strongly prefer them); plan a trip when you place a map pin; show th
 (when RestedXP is loaded); show the way back to your body; also point the game's own map pin at each step (off); the arrival sound; reset
 positions; forget what Ferryman has learned.
 
+### Zeppelin times at the dock
+
+Open `/ferry options` to choose how Ferryman uses reports for the three zeppelin routes and two airship routes.
+Both settings apply across your characters.
+
+- **Use shared zeppelin times** is on by default. Ferryman can listen for reports from other Ferryman users
+  and read compatible timetables from DockWatch or Voyager if installed. It sends nothing to those addons.
+  A community time may be for a different layer. Conflicting reports can leave the route untimed.
+- **Share my zeppelin times with Ferryman users** is off by default. Turning it on lets Ferryman ask about
+  the dock you visit and share departure and landing times from your own rides. It uses addon messages to
+  your guild and regular party or raid. Recipients can see the sender through the game and infer your
+  location from the stop, even if they are elsewhere. Ferryman never whispers strangers, posts in public
+  chat or forwards other people's reports.
+
+Turning off **Travel planner** or **Use shared zeppelin times** suspends both receiving and sending.
+Reports stay in memory briefly and never become part of your saved timetable. You can wait with no
+trip set. If nobody nearby has a recent timing, Ferryman can fall back to your own timetable or a
+community estimate.
+
 ## What it learns, and where
 
 Some facts differ per character or change over time, so Ferryman learns them as you play:
@@ -156,12 +178,31 @@ Some facts differ per character or change over time, so Ferryman learns them as 
   the places city guards point you to, and the titled NPCs you look at, at most 1,000 places for the account
   (`/ferry learned forget places` forgets them).
 
-Everything is kept in the saved variable `FerrymanDB`: flight points, the Hearthstone, speeds, portals and the
-current trip per character, departure times per realm, and corrections to shipped figures and the finder's
-places per account. Facts
-record the game build they were learned on, and anything that fails validation at login is dropped.
-`/ferry learned` lists them; `/ferry learned forget` and a button in the options forget them. Nothing is sent
-to other players.
+`FerrymanDB` keeps flight points, the Hearthstone, speeds, portals and the current trip per character,
+departure times per realm, and corrections and searchable places per account. Ferryman validates these
+facts at login. Use `/ferry learned` to see what it knows or `/ferry learned forget all` to clear it.
+
+### Travel timings on this device
+
+On WoW Forever build 71427, Ferryman keeps up to 48 recent timings across your characters for completed
+boat, zeppelin, airship and tram rides and direct flights without a speed bonus. The local record includes
+each leg's start time. Ferryman drops records older than seven days at login and when adding new ones.
+`/ferry learned` shows the count when there are timings. Use `/ferry learned forget travel` to clear
+just these records, then `/reload` or log out to save the change to disk. These commands require
+**Travel planner** to be on.
+
+The Windows desktop app has a **separate, optional** setting in version 1.53.6 or later. Under
+**Settings > Travel timings**, **Share new Ferryman travel timings** is off by default. With it and
+background sync on, only journeys you start after opting in qualify. The app waits at least an hour,
+skips records over seven days old and sends at most one measurement per hour from the WoW accounts you
+included. Signing out or changing that selection turns sharing off.
+
+To improve travel estimates, the app sends the game build, route, direction and duration rounded to a
+second. Boats, zeppelins and airships also include a departure slot within the schedule. It omits your name,
+account and device identifiers, realm, coordinates and the date and time of your trip. No estimates or
+reports from other players or addons qualify. Network services still see connection details such as your
+IP address. BootyBayBroker keeps combined counts for up to 35 days under Privacy Policy 2.52. Turning the
+setting off stops future uploads. A measurement already counted cannot be removed individually.
 
 ## This repository
 

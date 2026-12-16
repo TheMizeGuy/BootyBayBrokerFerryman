@@ -268,7 +268,7 @@ function M.Seconds(slot)
     if chain[1] ~= here or chain[h + 1] ~= to then return nil end
     local know = ns.Ledger.Knowledge()
     local sec = know and ns.Net.ChainPrice(chain, h + 1, know.vFly, know.hopFlight)
-    return sec and know.boardFlight + sec or nil
+    return sec and know.boardFlight + sec or nil, sec and know.flightEst
 end
 
 -- One line on the tooltip the client has just built for a node, shown again so that it fits: only while that tooltip
@@ -276,9 +276,9 @@ end
 local function Tip(slot, owner)
     local own, shown = GameTooltip:GetOwner(), GameTooltip:IsShown()
     if not (Plain(own) and Plain(shown)) or own ~= owner or not shown then return end
-    local sec = M.Seconds(slot)
+    local sec, estimated = M.Seconds(slot)
     if sec then
-        GameTooltip:AddLine(format(ns.T.TIP_FLIGHT, ns.T.Time(sec)))
+        GameTooltip:AddLine(format(estimated and ns.T.TIP_FLIGHT_EST or ns.T.TIP_FLIGHT, ns.T.Time(sec)))
         GameTooltip:Show()
     end
 end

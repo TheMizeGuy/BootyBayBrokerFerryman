@@ -1,11 +1,8 @@
 local ADDON, ns = ...
-
 -- Every string Ferryman shows, by key. A translation replaces values of ns.T in a file loaded after this one.
 local T = {}
 ns.T = T
-
 local format, floor, max = string.format, math.floor, math.max
-
 -- Steps, and the arrow while waiting
 T.STEP_WALK_GOAL = "Walk to your destination"
 T.STEP_WALK_DOOR = "Walk to the entrance"
@@ -28,7 +25,10 @@ T.STEP_SKIP_FLIGHT = "flights from %s"
 T.TAG_UNCONFIRMED = "route not confirmed"
 T.TAG_LANDING = "landing estimated"
 T.TAG_DEPARTURE = "departure estimated"
+T.TAG_FLIGHT = "flight time estimated"
 T.TAG_TRAM = "station walk estimated"
+T.TAG_TRAM_ENDS = "tram stops estimated"
+T.TAG_TRAM_BOTH = "tram stops and walk estimated"
 T.TAG_LIFT = "lift position estimated"
 T.TAG_TIMETABLE = "timetable estimated"
 T.PIER_EVERY = "every %s, not timed yet"
@@ -40,6 +40,8 @@ T.PIER_ARRIVES_ABOUT = "arrives in about %s"
 T.PIER_ARRIVING_ABOUT = "arriving any moment"
 T.PIER_LEAVES_ABOUT = "leaves in about %s"
 T.LEAVES_ABOUT = "leaves any moment"
+T.PIER_NEARBY = "%s (nearby)"
+T.PIER_COMMUNITY = "%s (community)"
 T.KIND_FLIGHT = "flights"
 T.KIND_BOAT = "boats"
 T.KIND_ZEPPELIN = "zeppelins"
@@ -130,6 +132,7 @@ T.TIP_END = "Right-click to end the trip."
 T.ARMED_OPEN = "Open the world map and click a spot."
 T.TIP_PIN_NEXT = "Next: %s"
 T.TIP_FLIGHT = "Flight: %s"
+T.TIP_FLIGHT_EST = "Flight estimate: %s"
 T.E_USAGE = "Type /ferry [zone] x y [title], for example /ferry Elwynn Forest 42 65"
 T.E_ZONE = "No zone is called \"%s\"."
 T.E_RANGE = "Coordinates run from 0 to 100."
@@ -208,6 +211,7 @@ T.L_DOOR = "Entrance of %s"
 T.L_PORTAL = "Portal from %s to %s"
 T.L_QUESTS = "Quest places: %d"
 T.L_PLACES = "Places: %d"
+T.L_TRAVEL = "%d recent travel timings on this device"
 T.L_LOADING = "Loading screens take %s"
 T.L_ERROR = "Estimates for %s were off by %s on average (%d timed)"
 T.L_UNCONFIRMED = " (not confirmed)"
@@ -227,64 +231,69 @@ T.CHECK_COORDS_NONE = "There is no map here to check against."
 T.CHECK_CLEAN = "The map, the minimap and the flight window are untouched."
 T.CHECK_DIRTY = "Not secure: %s.%s"
 T.CHECK_UNAVAILABLE = "This client cannot check that."
-
--- Options page: a label and a one-sentence tooltip per option key (INTERFACES section 9)
-T.OPT_TITLE = "Ferryman"
-T.OPT_PLANNER = "Travel planner"
-T.OPT_PLANNER_TIP = "Plans trips from the map button, the search, Alt-click, a map pin, RestedXP and /ferry; off, Ferryman shows only what other addons ask it to."
-T.OPT_ARROW = "Show the arrow, distance and time"
-T.OPT_ARROW_TIP = "Shows an arrow that points along the trip while you walk, with the distance and time under it, the next arrival or departure of a boat or zeppelin while you stand at its dock, and where and when a flight or a boat lands."
-T.OPT_ARROWSCALE = "Arrow size"
-T.OPT_ARROWSCALE_TIP = "Makes the arrow and its text larger or smaller."
-T.OPT_ARROWLOCK = "Lock the arrow in place"
-T.OPT_ARROWLOCK_TIP = "Stops the arrow and its text from taking the mouse, so clicks pass through."
-T.OPT_STEPS = "Show the steps"
-T.OPT_STEPS_TIP = "Shows the list of steps with their times and the arrival time."
-T.OPT_STEPSSCALE = "Steps size"
-T.OPT_STEPSSCALE_TIP = "Makes the list of steps larger or smaller."
-T.OPT_STEPSLOCK = "Lock the steps in place"
-T.OPT_STEPSLOCK_TIP = "Stops the list of steps from being dragged by accident."
-T.OPT_MAPTRAIL = "Draw the trip on the world map"
-T.OPT_MAPTRAIL_TIP = "Draws every step of the trip on the world map while it is open."
-T.OPT_MINITRAIL = "Draw the trip on the minimap"
-T.OPT_MINITRAIL_TIP = "Marks the way ahead on the minimap while you walk."
-T.OPT_FINDBUTTON = "Show the search button"
-T.OPT_FINDBUTTON_TIP = "Shows a button that opens a box where you type where you want to go."
-T.OPT_FLIGHTTIMES = "Show flight times on the flight map"
-T.OPT_FLIGHTTIMES_TIP = "Adds the time of the flight to a flight master's tooltip when you point at it on the flight map."
-T.OPT_MARKS = "Show other addons' places on the maps"
-T.OPT_MARKS_TIP = "Draws the places other addons hand to Ferryman on the world map and the minimap."
-T.OPT_ARRIVEYARDS = "Clear the trip when I am within this many yards"
-T.OPT_ARRIVEYARDS_TIP = "The trip ends when you come this close to the destination."
-T.OPT_HEARTH = "Suggest my Hearthstone"
-T.OPT_HEARTH_TIP = "Lets a trip start with your Hearthstone when it is ready and gets you there sooner."
-T.OPT_HEARTHMINSAVE = "Only when it saves at least this many minutes"
-T.OPT_HEARTHMINSAVE_TIP = "The Hearthstone is suggested only when it saves at least this much time."
-T.OPT_SPELLS = "Use my travel spells"
-T.OPT_SPELLS_TIP = "Lets a trip start with a teleport or another travel spell you know."
-T.OPT_SPLITFLIGHTS = "Change flights on the way"
-T.OPT_SPLITFLIGHTS_TIP = "Lets a trip land at a flight master and take another flight there when that gets you there sooner."
-T.OPT_SPLITMINSAVE = "Only when it saves at least this many minutes"
-T.OPT_SPLITMINSAVE_TIP = "A change of flights is planned only when it saves at least this much time."
-T.OPT_CAUTION = "Avoid enemy towns and areas too high for my level"
-T.OPT_CAUTION_TIP = "Prefers ways that keep away from the other faction's towns and from areas well above your level."
-T.OPT_FOLLOWPIN = "Plan a trip when I place a map pin"
-T.OPT_FOLLOWPIN_TIP = "Plans a trip to the game's map pin as soon as you place one."
-T.OPT_FOLLOWGUIDE = "Show the way to RestedXP's next step"
-T.OPT_FOLLOWGUIDE_TIP = "While RestedXP's arrow points somewhere, Ferryman draws the way there on the minimap and shows the steps when a flight or a boat is faster; /ferry stop ends it for one step."
-T.OPT_CORPSERUN = "Show the way back to my body"
-T.OPT_CORPSERUN_TIP = "While you are a ghost, shows the walk back to your body."
-T.OPT_DRIVEPIN = "Also point the game's own map pin at each step"
-T.OPT_DRIVEPIN_TIP = "Moves the game's map pin to where each step begins or ends, and puts yours back when the trip ends."
-T.OPT_ARRIVESOUND = "Arrival sound"
-T.OPT_ARRIVESOUND_TIP = "Plays a sound when you arrive."
-T.OPT_CAUTION_0 = "Off"
-T.OPT_CAUTION_1 = "Prefer safer ways"
-T.OPT_CAUTION_2 = "Strongly prefer safer ways"
-T.OPT_RESET = "Reset positions"
-T.OPT_FORGET = "Forget what Ferryman has learned"
-T.OPT_FORGET_SURE = "Forget everything Ferryman has learned, for all your characters? Their flight points will have to be read again at a flight master."
-
+-- Keep the option labels in a separate constant pool while loading the text catalog.
+local function OptionTexts()
+    T.OPT_TITLE = "Ferryman"
+    T.OPT_PLANNER = "Travel planner"
+    T.OPT_PLANNER_TIP = "Plans trips from the map button, the search, Alt-click, a map pin, RestedXP and /ferry; off, Ferryman shows only what other addons ask it to."
+    T.OPT_ARROW = "Show the arrow, distance and time"
+    T.OPT_ARROW_TIP = "Shows an arrow that points along the trip while you walk, with the distance and time under it, the next arrival or departure of a boat or zeppelin while you stand at its dock, and where and when a flight or a boat lands."
+    T.OPT_ARROWSCALE = "Arrow size"
+    T.OPT_ARROWSCALE_TIP = "Makes the arrow and its text larger or smaller."
+    T.OPT_ARROWLOCK = "Lock the arrow in place"
+    T.OPT_ARROWLOCK_TIP = "Stops the arrow and its text from taking the mouse, so clicks pass through."
+    T.OPT_STEPS = "Show the steps"
+    T.OPT_STEPS_TIP = "Shows the list of steps with their times and the arrival time."
+    T.OPT_STEPSSCALE = "Steps size"
+    T.OPT_STEPSSCALE_TIP = "Makes the list of steps larger or smaller."
+    T.OPT_STEPSLOCK = "Lock the steps in place"
+    T.OPT_STEPSLOCK_TIP = "Stops the list of steps from being dragged by accident."
+    T.OPT_MAPTRAIL = "Draw the trip on the world map"
+    T.OPT_MAPTRAIL_TIP = "Draws every step of the trip on the world map while it is open."
+    T.OPT_MINITRAIL = "Draw the trip on the minimap"
+    T.OPT_MINITRAIL_TIP = "Marks the way ahead on the minimap while you walk."
+    T.OPT_FINDBUTTON = "Show the search button"
+    T.OPT_FINDBUTTON_TIP = "Shows a button that opens a box where you type where you want to go."
+    T.OPT_FLIGHTTIMES = "Show flight times on the flight map"
+    T.OPT_FLIGHTTIMES_TIP = "Adds the time of the flight to a flight master's tooltip when you point at it on the flight map."
+    T.OPT_MARKS = "Show other addons' places on the maps"
+    T.OPT_MARKS_TIP = "Draws the places other addons hand to Ferryman on the world map and the minimap."
+    T.OPT_ARRIVEYARDS = "Clear the trip when I am within this many yards"
+    T.OPT_ARRIVEYARDS_TIP = "The trip ends when you come this close to the destination."
+    T.OPT_HEARTH = "Suggest my Hearthstone"
+    T.OPT_HEARTH_TIP = "Lets a trip start with your Hearthstone when it is ready and gets you there sooner."
+    T.OPT_HEARTHMINSAVE = "Only when it saves at least this many minutes"
+    T.OPT_HEARTHMINSAVE_TIP = "The Hearthstone is suggested only when it saves at least this much time."
+    T.OPT_SPELLS = "Use my travel spells"
+    T.OPT_SPELLS_TIP = "Lets a trip start with a teleport or another travel spell you know."
+    T.OPT_SPLITFLIGHTS = "Change flights on the way"
+    T.OPT_SPLITFLIGHTS_TIP = "Lets a trip land at a flight master and take another flight there when that gets you there sooner."
+    T.OPT_SPLITMINSAVE = "Only when it saves at least this many minutes"
+    T.OPT_SPLITMINSAVE_TIP = "A change of flights is planned only when it saves at least this much time."
+    T.OPT_CAUTION = "Avoid enemy towns and areas too high for my level"
+    T.OPT_CAUTION_TIP = "Prefers ways that keep away from the other faction's towns and from areas well above your level."
+    T.OPT_FOLLOWPIN = "Plan a trip when I place a map pin"
+    T.OPT_FOLLOWPIN_TIP = "Plans a trip to the game's map pin as soon as you place one."
+    T.OPT_FOLLOWGUIDE = "Show the way to RestedXP's next step"
+    T.OPT_FOLLOWGUIDE_TIP = "While RestedXP's arrow points somewhere, Ferryman draws the way there on the minimap and shows the steps when a flight or a boat is faster; /ferry stop ends it for one step."
+    T.OPT_CORPSERUN = "Show the way back to my body"
+    T.OPT_CORPSERUN_TIP = "While you are a ghost, shows the walk back to your body."
+    T.OPT_DRIVEPIN = "Also point the game's own map pin at each step"
+    T.OPT_DRIVEPIN_TIP = "Moves the game's map pin to where each step begins or ends, and puts yours back when the trip ends."
+    T.OPT_ARRIVESOUND = "Arrival sound"
+    T.OPT_ARRIVESOUND_TIP = "Plays a sound when you arrive."
+    T.OPT_ARRIVALTIMES = "Use shared zeppelin times"
+    T.OPT_ARRIVALTIMES_TIP = "With Travel planner on, use reports from nearby players and community estimates from other addons that may be for a different layer."
+    T.OPT_SHARETIMES = "Share my zeppelin times with Ferryman users"
+    T.OPT_SHARETIMES_TIP = "With Travel planner and shared times on, ask Ferryman users in your guild, party or raid for dock times and share the stops and times of your own rides."
+    T.OPT_CAUTION_0 = "Off"
+    T.OPT_CAUTION_1 = "Prefer safer ways"
+    T.OPT_CAUTION_2 = "Strongly prefer safer ways"
+    T.OPT_RESET = "Reset positions"
+    T.OPT_FORGET = "Forget what Ferryman has learned"
+    T.OPT_FORGET_SURE = "Forget everything Ferryman has learned, for all your characters? Their flight points will have to be read again at a flight master."
+end
+OptionTexts()
 -- Key bindings
 T.BINDING_HEADER = "Ferryman"
 T.BINDING_WHERETO = "Open \"Where to?\""
@@ -302,20 +311,14 @@ T.FMT_YD = "%d yd"
 T.FMT_COUNT = "%d:%02d"
 T.FMT_COUNT_H = "%d:%02d:%02d"
 
-local function Round(x, step)
-    return floor(x / step + 0.5) * step
-end
+local function Round(x, step) return floor(x / step + 0.5) * step end
 
 -- Under 90 s in seconds; under 90 min in whole minutes (at least 2); else hours and minutes.
 function T.Time(seconds)
     seconds = max(seconds, 0)
-    if seconds < 90 then
-        return format(T.FMT_SEC, Round(seconds, 1))
-    end
+    if seconds < 90 then return format(T.FMT_SEC, Round(seconds, 1)) end
     local minutes = Round(seconds / 60, 1)
-    if seconds < 5400 then
-        return format(T.FMT_MIN, max(minutes, 2))
-    end
+    if seconds < 5400 then return format(T.FMT_MIN, max(minutes, 2)) end
     return format(T.FMT_HOUR, floor(minutes / 60), minutes % 60)
 end
 
@@ -397,40 +400,37 @@ end
 
 function T.Riding(leg)
     local kind = leg.kind
-    if kind == "lift" then
-        return T.RIDE_LIFT
-    elseif RIDE[kind] then
-        return format(T[RIDE[kind]], leg.toName or "")
-    end
+    if kind == "lift" then return T.RIDE_LIFT end
+    if RIDE[kind] then return format(T[RIDE[kind]], leg.toName or "") end
     return T.Step(leg, false)
 end
-
--- "phase": a crossing whose phase is unknown waits half a period (INTERFACES 4.4.3), so the period is twice the wait;
--- "phaseEst" the same, its period an estimate.
+-- An untimed crossing waits half a period. "phaseEst" also marks the period as an estimate.
 local TAG = { unconfirmed = "TAG_UNCONFIRMED", landing = "TAG_LANDING", estimate = "TAG_DEPARTURE", tram = "TAG_TRAM",
+    flight = "TAG_FLIGHT", tramEnds = "TAG_TRAM_ENDS", tramBoth = "TAG_TRAM_BOTH",
     lift = "TAG_LIFT", timetable = "TAG_TIMETABLE" }
 function T.Tag(leg)
     local tag = leg.tag
     if tag ~= "phase" and tag ~= "phaseEst" then return T[TAG[tag]] or "" end
     return T.Pier(2 * (leg.wait or 0), "every", tag == "phaseEst")
 end
-
 -- Under a leg waited for at its pier (5.5.11 P7): what comes next there, else its tag.
-function T.Under(leg, count, what)
-    return count and T.Pier(count, what, leg.tag == "phaseEst") or T.Tag(leg)
+function T.Under(leg, count, what, source)
+    return count and T.Pier(count, what, leg.tag == "phaseEst", source) or T.Tag(leg)
 end
 
--- What comes next at a pier (INTERFACES 5.5.11): an arrival or a departure counted down, about so many minutes when
--- estimated ("any moment" under 45 s), or only how often (est: that period is an estimate, said on a line under it,
--- never on the figure: decision 80).
-function T.Pier(seconds, what, est)
+-- Outside reports never establish that the zeppelin is boarding.
+function T.Pier(seconds, what, est, source)
     if what == "every" then return format(T.PIER_EVERY, T.Time(seconds)) .. (est and "\n" .. T.TAG_TIMETABLE or "") end
-    if what == "arrives" then return T.Lands(seconds, true) end
-    local a = what == "aboutArrives"
-    if a or what == "aboutLeaves" then
-        if seconds < 45 then return a and T.PIER_ARRIVING_ABOUT or T.LEAVES_ABOUT end
-        return format(a and T.PIER_ARRIVES_ABOUT or T.PIER_LEAVES_ABOUT, format(T.FMT_MIN, max(1, Round(seconds / 60, 1))))
+    local label = source == "nearby" and T.PIER_NEARBY or source == "community" and T.PIER_COMMUNITY
+    if label or what == "aboutArrives" or what == "aboutLeaves" then
+        local a = what == "aboutArrives" or what == "arrives"
+        local text = a and T.PIER_ARRIVING_ABOUT or T.LEAVES_ABOUT
+        if seconds >= 45 then
+            text = format(a and T.PIER_ARRIVES_ABOUT or T.PIER_LEAVES_ABOUT, format(T.FMT_MIN, max(1, Round(seconds / 60, 1))))
+        end
+        return label and format(label, text) or text
     end
+    if what == "arrives" then return T.Lands(seconds, true) end
     return seconds < 0.5 and T.LEAVES_NOW or format(T.PIER_BOARD, T.Count(seconds))
 end
 

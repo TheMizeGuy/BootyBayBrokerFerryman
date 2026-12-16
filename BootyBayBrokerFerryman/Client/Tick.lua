@@ -21,21 +21,29 @@ local function Figures(env)
     Lead.Mark("tick")
 end
 
--- What comes next at call c of vessel v (5.5.11): its seconds and "arrives" or "leaves", counted from the realm's
--- timetable of the vessel ("aboutArrives" or "aboutLeaves" when it is an estimate, only the departure when its doubt is
--- half the stay or more); the period and "every" when there is none usable. A departure passed up to hold ago (a
--- waited leg's miss rule), else its u (an estimate's at most MISS), is kept.
 local NEAR, KEEP, PLATFORM = 60, 90, { [3] = true }
 local view = {}
-local function Due(v, c, env, hold)
-    local kv, Net, now = Ledger.Knowledge().vessels[v], ns.Net, env.now
-    local tt = Ledger.Timetable(v, now, view)
-    if not tt then return kv.period, "every" end
+local function Timetable(v, now, c)
+    view.source, view.expires = nil, nil
+    local tt = Ledger.Timetable(v, now, view, snap.options.planner and snap.options.arrivalTimes and c or nil)
+    if tt and tt.source and now >= tt.expires then
+        view.source, view.expires = nil, nil
+        return Ledger.Timetable(v, now, view) or false
+    end
+    return tt or false
+end
+local function Departure(tt, off, now)
+    return ns.Clock.Next(tt, off, now - (tt.tier == "about" and math.min(tt.u, ns.Clock.MISS) or tt.u))
+end
+-- A wait holds its departure through the miss allowance. An estimate too wide to tell the vessel is in
+-- (half the stay or more) gives only its departure.
+local function Due(v, c, now, tt, depart)
+    if not tt then return Ledger.Knowledge().vessels[v].period, "every", false end
     local about = tt.tier == "about"
-    local left = ns.Clock.Next(tt, Net.Offset(v, c), now - (hold or about and math.min(tt.u, ns.Clock.MISS) or tt.u)) - now
-    local stay = select(2, Net.Call(v, c))
-    if left > stay and not (about and tt.u >= stay / 2) then return left - stay, about and "aboutArrives" or "arrives" end
-    return max(0, left), about and "aboutLeaves" or "leaves"
+    local left = (depart or Departure(tt, ns.Net.Offset(v, c), now)) - now
+    local stay = select(2, ns.Net.Call(v, c))
+    if left > stay and not (about and tt.u >= stay / 2) then return left - stay, about and "aboutArrives" or "arrives", tt.source or false end
+    return max(0, left), about and "aboutLeaves" or "leaves", tt.source or false
 end
 
 -- The dock list (5.5.12): running calls of the player's faction within NEAR yards, kept to KEEP.
@@ -61,7 +69,7 @@ function M.Docks(env)
                     Lead.Mark("state")
                 end
                 docks[n] = e
-                e.count, e.what = Due(v, c, env)
+                e.count, e.what, e.source = Due(v, c, env.now, Timetable(v, env.now, air and c or nil))
             end
         end
     end
@@ -77,7 +85,7 @@ function M.Docks(env)
             e.kind, e.name, e.v, e.c, e.a, e.est = "tram", Env.PlaceName(place), 0, 0, a, false
             Lead.Mark("state")
         end
-        docks[1], e.count, e.what, n = e, Net.TramPeriod() / 2, "every", 1
+        docks[1], e.count, e.what, e.source, n = e, Net.TramPeriod() / 2, "every", false, 1
     end
     if n ~= was then Lead.Mark("state") end
     docks.n = n
@@ -224,6 +232,60 @@ function TICK.walking(env)
     if snap.dest.source == "guide" then M.Docks(env) end
     Figures(env)
 end
+-- A transfer changes the live vessel clocks, while a walking trip still owns its original request.
+function M.Ahead(trip, now)
+    local vessels = Ledger.Knowledge().vessels
+    if trip.airClocks == vessels then return end
+    trip.airClocks = vessels
+    for i = trip.at + 1, trip.n do
+        local leg = trip.legs[i]
+        if leg.kind == "zeppelin" and not leg.begun then
+            local current = vessels[leg.vessel].tt
+            if leg.tt and not current then
+                leg.recheck = true
+                Lead.Timetable(false, nil, nil, leg)
+            elseif leg.recheck and current then
+                local tt, at = Ledger.Timetable(leg.vessel, now), max(now, leg.depart - leg.wait)
+                local u = tt and ns.Clock.UAt(tt, at)
+                leg.recheck = nil
+                if u then Lead.Timetable(tt, leg.depart, at, leg, u) end
+            end
+        end
+    end
+end
+-- A new prediction uses the dock's next sailing. Equivalent observations a lap apart keep a held one.
+function M.Pier(env)
+    local leg, now, Clock = snap.leg, env.now, ns.Clock
+    local v, c, was = leg.vessel, leg.call, leg.tt
+    local air = leg.kind == "zeppelin"
+    local tt = Timetable(v, now, air and c or nil)
+    if Lead.noShow and not tt then return end
+    Lead.noShow = false
+    local same = tt and was and tt.source and was.source and tt.period == was.period
+        and math.abs((tt.phase - was.phase + tt.period / 2) % tt.period - tt.period / 2) <= EPS
+    if same and now > leg.depart + tt.u + Clock.MISS then
+        ns.ArrivalTimes.Miss(v, c, tt, now)
+        tt, same = Timetable(v, now, c), false
+    end
+    local moved = not same and ((tt and tt.phase or false) ~= (was and was.phase or false)
+        or tt and was and tt.source ~= was.source or tt and air and not snap.countWhat)
+    if moved or tt and was and (tt.tier ~= was.tier or tt.source ~= was.source or tt.expires ~= was.expires or tt.period ~= was.period) then
+        local depart = leg.depart
+        if tt and moved then depart = air and Departure(tt, leg.off, now) or Clock.Next(tt, leg.off, now + tt.u) end
+        if tt == view then view = {} end    -- the active leg keeps this view
+        Lead.Timetable(tt, depart, now)
+        ns.Trip.Retime(snap.trip, now, env.x, env.y, Lead.Cost())
+    elseif same and tt.u ~= leg.u then
+        was.u, was.at = tt.u, now
+        leg.seconds, leg.u = leg.seconds - leg.u + tt.u, tt.u
+        leg.arrive = leg.depart + leg.seconds
+    end
+    local depart = leg.depart
+    if tt and not air then depart = Clock.Next(tt, leg.off, now - (leg.u + Clock.MISS))
+    elseif tt and not tt.source and now > depart + leg.u + Clock.MISS then depart = Clock.Next(tt, leg.off, now + leg.u) end
+    snap.count, snap.countWhat, snap.countSource = Due(v, c, now, tt, depart)
+end
+
 function TICK.waiting(env)
     local leg, w, Clock = snap.leg, Lead.wait, ns.Clock
     local kind, gone = leg.kind, 0
@@ -244,30 +306,13 @@ function TICK.waiting(env)
         return Driver.Without(env, kind, 0)
     elseif leg.vessel > 0 then
         local period = Lead.Request().know.vessels[leg.vessel].period
-        if Lead.noShow then snap.count, snap.countWhat = false, false
-        else snap.count, snap.countWhat = Due(leg.vessel, leg.call, env, leg.tt and leg.u + Clock.MISS) end
-        -- the trip is timed as the pier line is: on the realm's timetable, counted or estimated, else not (5.2.1)
-        local tt, was = snap.countWhat and snap.countWhat ~= "every" and Ledger.Timetable(leg.vessel, env.now, view), leg.tt
-        local moved = (tt and tt.phase or false) ~= (was and was.phase or false)
-        if (moved or tt and was and tt.tier ~= was.tier) and (tt or snap.countWhat) then
-            -- a change of tier alone keeps the departure; its ride keeps the leg's u in its seconds
-            tt = tt and Ledger.Timetable(leg.vessel, env.now)
-            local u = tt and tt.u or 0
-            leg.tt, leg.seconds, leg.u, leg.wait = tt, leg.seconds - leg.u + u, u, period / 2
-            leg.arrive = leg.depart + leg.seconds
-            leg.tag = ns.Trip.VesselTag(leg.tag == "unconfirmed", tt, select(6, ns.Net.Vessel(leg.vessel)))
-            leg.est = leg.tag and true or false
-            local trip, e = snap.trip, snap.trip.swim and true or false
-            for i = 1, trip.n do e = e or trip.legs[i].est end
-            trip.estimate = e
-            ns.Trip.Retime(snap.trip, env.now, env.x, env.y, Lead.Cost(), moved); Lead.Mark("leg")
-        end
-        if leg.tt and env.now > leg.depart + leg.u + Clock.MISS then   -- missed; an estimate that failed is untimed (P5)
+        if not Lead.noShow or kind == "zeppelin" then M.Pier(env) end
+        if leg.tt and not leg.tt.source and env.now > leg.depart + leg.u + Clock.MISS then
             if leg.tt.tier == "about" then Ledger.Missed(leg.ref, true) end
             Driver.Replan(env, false)
         end
         if not (leg.tt or Lead.noShow) and snap.waited > period * (1 + Clock.SIGMA_DEFAULT) then
-            Lead.noShow, snap.count, snap.countWhat = true, false, false
+            Lead.noShow, snap.count, snap.countWhat, snap.countSource = true, false, false, false
             if leg.tag == "phase" or leg.tag == "phaseEst" then leg.tag = leg.tag == "phaseEst" and "timetable" end -- "every N min" no longer holds
             Lead.Mark("notice")
         end
@@ -363,6 +408,8 @@ local function Run(isFast)
     end
     local env, know, was = Env.Read(), Ledger.Knowledge(), Driver.was
     Ledger.Tick(env)
+    ns.TravelSamples.Tick(env)
+    ns.ArrivalTimes.Update(env)
     M.running = true
     ns.Senses.Feed(env, max(know.vLand, know.vSwim))
     M.running = false

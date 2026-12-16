@@ -341,8 +341,8 @@ function M.OnChange(snapshot, what)
         Put(line2, "")
     elseif docks then
         local a, b = docks[1], docks.n > 1 and docks[2]
-        Put(line1, b and format(T.DOCK_LINE, T.Dock(a), T.Pier(a.count, a.what)) or T.Dock(a))
-        Put(line2, b and format(T.DOCK_LINE, T.Dock(b), T.Pier(b.count, b.what)) or T.Pier(a.count, a.what, a.est))
+        Put(line1, b and format(T.DOCK_LINE, T.Dock(a), T.Pier(a.count, a.what, false, a.source)) or T.Dock(a))
+        Put(line2, b and format(T.DOCK_LINE, T.Dock(b), T.Pier(b.count, b.what, false, b.source)) or T.Pier(a.count, a.what, a.est, a.source))
     elseif guided then
         Put(line1, T.Step(leg, false, trip))
         Put(line2, T.Yards(snapshot.yards))
@@ -357,7 +357,7 @@ function M.OnChange(snapshot, what)
     elseif state == "waiting" then
         -- The one wait on a walk is at the flight master of a "go there first" trip.
         Put(line1, leg.kind == "walk" and T.ARROW_OPEN or T.Step(leg, false, trip))
-        Put(line2, T.Under(leg, snapshot.count, snapshot.countWhat))
+        Put(line2, T.Under(leg, snapshot.count, snapshot.countWhat, snapshot.countSource))
     else
         Put(line1, T.Riding(leg))
         Put(line2, T.Time(snapshot.left))

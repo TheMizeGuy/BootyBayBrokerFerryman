@@ -1,6 +1,5 @@
 local ADDON, ns = ...
 
--- The saved variables: options, what was learned (validated and scoped), the saved trip, frame positions.
 local M = {}
 ns.Ledger = M
 
@@ -14,12 +13,11 @@ local OPTIONS = { planner = { "b", true }, arrow = { "b", true }, arrowScale = {
     hearthMinSave = { "i", 5, 1, 30 }, caution = { "i", 0, 0, 2 }, followPin = { "b", true },
     drivePin = { "b", false }, arriveSound = { "b", false }, followGuide = { "b", true }, corpseRun = { "b", true },
     findButton = { "b", true }, splitFlights = { "b", false }, splitMinSave = { "i", 1, 1, 10 }, flightTimes = { "b", true },
-    marks = { "b", true } }
+    marks = { "b", true }, arrivalTimes = { "b", true }, shareTimes = { "b", false } }
 local KINDS = { point = 1, entrance = 1, pin = 1, quest = 1, party = 1, stop = 1 }
 local LEGS = { walk = 1, flight = 1, boat = 1, zeppelin = 1, tram = 1, lift = 1, portal = 1, hearth = 1, spell = 1 }
 local ALL = { true, true, true, true, true, true }
 
--- S is what Learn works on: the selected tables, the build, the network, level and taxi-speed bonus.
 local db, acct, realm, char, build, net = false, false, false, false, "", false
 local know, dirty, rev, changes, mass, fmMass = false, true, 0, 0, {}, {}
 local S = { char = false, level = 0, bonus = 0 }
@@ -60,9 +58,7 @@ local function Chain(s, from, to)
     end
     return n >= 2 and first == from and last == to
 end
--- Survey rows are saved as one string of whole yards (rounded up), "x" for an anchor with no walk: a table of
--- 4 * Net.A numbers per landing costs about 7 KB of saved text. A table as section 7 writes it is read too.
--- They carry the point they were surveyed from: rows of a point that moved are never used.
+-- Survey rows keep the origin and pack whole yards, with "x" for an unreachable anchor.
 local function Rows(r)
     if not (Tbl(r) and Str(r.d) and Int(r.lv, 1, 100) and (Tbl(r.r) or Str(r.r)) and Pos(r)) then return false end
     local n = 0
@@ -81,7 +77,6 @@ local function Decode(r)
     end
     return out
 end
--- A saved sample list holds 1 to cap entries that ok accepts, each with its partner in list b when given.
 local function Samples(t, cap, ok, b)
     if not (Tbl(t) and #t >= 1 and #t <= cap and (not b or Tbl(b) and #b == #t)) then return false end
     for i = 1, #t do if not ok(t[i], b and b[i]) then return false end end
@@ -200,6 +195,8 @@ function M.Login(guid, realmKey, faction, b)
     char.seen, char.faction, acct, realm = Now(), faction, db.account, db.realms[realmKey]
     S.char, S.acct, S.realm, S.build, S.net = char, acct, realm, build, net
     S.level, S.bonus = select(4, ns.Env.Character()), ns.Env.FlightBonus()
+    ns.TravelSamples.Attach(db, build, net)
+    ns.ArrivalTimes.Attach(realmKey, build, realm, Changed)
     ns.Learn.Attach(S, Changed)
     Changed()
 end
@@ -209,11 +206,13 @@ function M.SetOption(key, v)
     local o = OPTIONS[key]
     if o and o[1] == "s" and Num(v) then v = floor(v * 20 + 0.5) / 20 end
     if not ValidOption(key, v) then return false end
+    if (key == "planner" or key == "arrivalTimes" or key == "shareTimes") and db.options[key] ~= v then
+        ns.ArrivalTimes.OptionChanged()
+    end
     db.options[key] = v
     return true
 end
 
--- Walking data attached: the landings' saved rows may now be read (Env.LoadGround). True.
 function M.GroundAttached() return Changed("landings") end
 
 -- Knowledge: a new frozen table whenever a fact in it changed (INTERFACES 3.4, decision 50).
@@ -235,6 +234,7 @@ local function Build()
     local k = { rev = rev, vLand = max(sp and sp.land or 0, net.BASE_RUN), vSwim = max(sp and sp.swim or 0, net.BASE_SWIM),
         remount = (sp and sp.land or 0) >= 0.95 * ns.Measured.move.mounts[1][3] and ns.Measured.move.remount[1] or 0,
         vFly = (acct.fly and acct.fly.v or fm.speed[1]) * (1 + S.bonus), boardFlight = net.BOARD_FLIGHT + fm.takeoff[1],
+        flightEst = fm.takeoff[2] == 3 or fm.speed[2] == 3 and not (acct.fly and acct.fly.b == build and acct.fly.n >= 2),
         hopFlight = fm.hop[1], loading = acct.loading and acct.loading.v or M.LOADING, learned = old.learned,
         unread = old.unread, chains = old.chains, vessels = old.vessels, bind = old.bind, landings = old.landings,
         portals = old.portals, doors = old.doors, quests = old.quests, build = build }
@@ -254,7 +254,7 @@ local function Build()
     for v = 1, (all or stale.vessels) and net.VesselCount or 0 do
         local path = net.Vessel(v)
         local service, _, period = net.Service(v)
-        local tt, sv, copy = not ns.Learn.Missed(path) and realm.phases[path], acct.vessels[path], false
+        local tt, sv, copy = not ns.Learn.Missed(path) and ns.ArrivalTimes.Current(v) and realm.phases[path], acct.vessels[path], false
         for key, x in pairs(tt or {}) do copy = copy or {} copy[key] = x end
         k.vessels[v] = { runs = sv and "yes" or service, period = period, tt = copy }
     end
@@ -294,7 +294,6 @@ function M.Knowledge()
     if net and (dirty or not know) then Build() end
     return know
 end
-
 function M.SetRows(key, digest, lv, rows, m, x, y)
     local r = {}
     for a = 1, #rows / 4 do
@@ -305,9 +304,9 @@ function M.SetRows(key, digest, lv, rows, m, x, y)
     char.rows[key] = { d = digest, lv = lv, r = table.concat(r, " "), m = m, x = floor(x + 0.5), y = floor(y + 0.5) }
     Changed("landings")
 end
--- The learning surface of INTERFACES 5.2; the rules live in Learn. Each returns whether Knowledge() changed.
 function M.Note(fact, env, a, b)
     local before = changes
+    if net and fact == "logout" then ns.ArrivalTimes.Save() end
     if net then ns.Learn.Note(fact, env, a, b) end
     return changes ~= before
 end
@@ -322,7 +321,7 @@ function M.Taxi(nodes, n, uiMap)
 end
 function M.Flight() return ns.Learn.Flight() end
 function M.Ride() return ns.Learn.Ride() end
-function M.Timetable(v, now, out) return ns.Learn.Timetable(v, now, out) end
+function M.Timetable(v, now, out, c) return ns.ArrivalTimes.Timetable(v, now, out, c) end
 function M.Missed(path, set) return ns.Learn.Missed(path, set) end
 function M.LegTimed(kind, predicted, measured)
     local e = acct.errors[kind] or { n = 0, sum = 0, abs = 0 }
@@ -357,7 +356,7 @@ local function Each(fn)
             off or floor(select(3, net.Service(net.VesselOfPath(path))) + 0.5), nil, v, acct.vessels, path)
     end
     for path, tt in pairs(realm.phases) do     -- what the pier would show now
-        local w = ns.Learn.Timetable(net.VesselOfPath(path), Now())
+        local w = M.Timetable(net.VesselOfPath(path), Now())
         fn("phase:" .. path, "realm", w and (w.tier == "about" and "L_PHASE_ABOUT" or "L_PHASE") or "L_PHASE_KEPT", Vessel(path),
             w and floor(w.u + 0.5) or nil, nil, tt, realm.phases, path)
     end
@@ -372,7 +371,8 @@ local function Each(fn)
         fn("portal:" .. i, "character", "L_PORTAL", a, b, nil, p, char.portals, i)
     end
     if nq > 0 then fn("quests", "character", "L_QUESTS", nq, nil, nil, nil, char, "quests") end
-    local np = ns.Seen.Count()
+    local np, nt = ns.Seen.Count(), ns.TravelSamples.Count()
+    if nt > 0 then fn("travel", "account", "L_TRAVEL", nt) end
     if np > 0 then fn("places", "account", "L_PLACES", np, nil, nil, nil, acct, "seen") end
     if l then fn("loading", "account", "L_LOADING", floor(l.v + 0.5), nil, nil, l, acct, "loading") end
     for kind, e in pairs(acct.errors) do
@@ -396,7 +396,8 @@ function M.Describe(out)
     return n
 end
 function M.Forget(key)
-    local n = 0
+    local n = (key == nil or key == "travel") and ns.TravelSamples.Forget() > 0 and 1 or 0
+    if not key or key:match("^phase:") then ns.ArrivalTimes.Clear(true) end
     Each(function(k, _, _, _, _, _, _, owner, field)
         if owner and (key == nil or k == key) then owner[field], n = nil, n + 1 end
     end)
@@ -432,7 +433,6 @@ local function Spec(t, inner)
     return t and { kind = t.kind, ref = t.node and net.StopOfNode(t.node) or t.ref, uiMap = t.map, mx = t.x, my = t.y,
         title = t.title, source = t.source, at = t.t, resume = not inner and Spec(t.resume, true) or nil }
 end
--- Any destination, a followed one too, means the character knows how to start: no more hello.
 function M.SaveTrip(dest) if dest then char.hello = true end char.trip = Saved(dest) end
 function M.SavedTrip()
     local t = char.trip
@@ -446,5 +446,4 @@ function M.SetFramePos(name, x, y) if Num(x) and Num(y) then db.frames[name] = {
 function M.ResetFrames() db.frames = {} end
 function M.Hello() return char.hello == true end
 function M.DiedIn(map) if map ~= nil then char.diedIn = map or nil end return char.diedIn end     -- Driver.Login checks it
--- The learned places (Seen, 5.8): account.seen, made when missing.
 function M.Seen() acct.seen = Tbl(acct.seen) and acct.seen or {} return acct.seen end

@@ -136,6 +136,7 @@ function M.FromRoute(request, G, route, fwd, bwd, ground)
             leg.depart, leg.arrive, leg.est = net.Depart(G, k, t), net.Arrive(G, k, t), G.est[k]
             leg.wait, leg.seconds = leg.depart - t, leg.arrive - leg.depart
             if kind == 1 then
+                leg.tag = leg.est and "flight" or false
                 leg.ref, leg.hops = select(7, net.Stop(p)), {}
                 if net.Chain(G, p, q, leg.hops) == 0 then
                     leg.hops[1], leg.hops[2] = p, q
@@ -155,6 +156,7 @@ function M.FromRoute(request, G, route, fwd, bwd, ground)
                 leg.tag = cast.landing.est and "landing" or false
             else     -- the tram and a lift say so where their measured row is an estimate (G.est)
                 leg.ref, leg.tag = kind == 3 and 0 or ref, leg.est and TAG[kind] or false
+                if kind == 3 and net.TramEndsEst then leg.tag = net.TramWalkEst and "tramBoth" or "tramEnds" end
             end
         end
         if leg then
@@ -271,8 +273,8 @@ function M.Retime(trip, now, x, y, cost, mode)
             end
             leg.seconds, leg.arrive = real, t + real * share
         elseif leg.tt then
-            -- A departure of the current leg stands until it is missed (Driver 5.5.6).
-            if ahead or now > leg.depart + leg.u + Clock.MISS then
+            -- A dock report can expire or miss between ticks. Only the pier can replace it.
+            if ahead or not leg.tt.source and now > leg.depart + leg.u + Clock.MISS then
                 leg.depart = Clock.Next(leg.tt, leg.off, t + leg.u)
                 leg.wait, leg.arrive = leg.depart - t, leg.depart + leg.seconds
             end
