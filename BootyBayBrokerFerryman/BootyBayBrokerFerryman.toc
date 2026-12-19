@@ -2,7 +2,7 @@
 ## Title: BootyBayBroker Ferryman
 ## Notes: The fastest way from here to there, and an arrow to follow.
 ## Author: Meipath LLC
-## Version: 0.12.9
+## Version: 0.12.10
 ## SavedVariables: FerrymanDB
 ## AddonCompartmentFunc: Ferryman_Key
 ## IconAtlas: FlightMasterFerry

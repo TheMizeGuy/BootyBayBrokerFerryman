@@ -184,9 +184,11 @@ facts at login. Use `/ferry learned` to see what it knows or `/ferry learned for
 
 ### Travel timings on this device
 
-On WoW Forever build 71427, Ferryman keeps up to 48 recent timings across your characters for completed
-boat, zeppelin, airship and tram rides and direct flights without a speed bonus. The local record includes
-each leg's start time. Ferryman drops records older than seven days at login and when adding new ones.
+Ferryman keeps up to 48 recent timings across your characters for completed boat, zeppelin, airship and
+tram rides and direct flights without a speed bonus, on whichever WoW Forever game build you play. Each
+timing records the game build it was taken on, and at login Ferryman keeps only the current build's
+timings. The local record includes each leg's start time. Ferryman drops records older than seven days at
+login and when adding new ones.
 `/ferry learned` shows the count when there are timings. Use `/ferry learned forget travel` to clear
 just these records, then `/reload` or log out to save the change to disk. These commands require
 **Travel planner** to be on.
@@ -195,7 +197,10 @@ The Windows desktop app has a **separate, optional** setting in version 1.53.6 o
 **Settings > Travel timings**, **Share new Ferryman travel timings** is off by default. With it and
 background sync on, only journeys you start after opting in qualify. The app waits at least an hour,
 skips records over seven days old and sends at most one measurement per hour from the WoW accounts you
-included. Signing out or changing that selection turns sharing off.
+included. It sends only timings taken on the game build you have installed, and only for a build it has
+confirmed leaves Ferryman's travel routes unchanged, so after a game update sharing can wait for an app
+update.
+Signing out or changing that selection turns sharing off.
 
 To improve travel estimates, the app sends the game build, route, direction and duration rounded to a
 second. Boats, zeppelins and airships also include a departure slot within the schedule. It omits your name,

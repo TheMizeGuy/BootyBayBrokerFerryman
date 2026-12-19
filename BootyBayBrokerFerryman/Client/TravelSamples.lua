@@ -6,7 +6,7 @@ ns.TravelSamples = M
 
 local floor = math.floor
 local BUILD, LIMIT, MAX_SEQ, WEEK = "1.60.1.71427", 48, 2147483647, 604800
-local db, net, direct, source, choice, choseT, flight = false, false, {}, false, false, 0, false
+local db, net, game, direct, source, choice, choseT, flight = false, false, false, {}, false, false, 0, false
 local restM, restX, restY, restT, deck, dropped, loading = false, 0, 0, 0, false, false, false
 
 local function Int(x, lo, hi)
@@ -47,22 +47,24 @@ function M.Forget()
     return n
 end
 
+-- Any game build records, each row naming it; which builds may be shared is the desktop app's call (decision 169).
 function M.Attach(saved, build, network)
     Cancel()
     net, loading = network or ns.Net, false
-    db = build == BUILD and net.build == BUILD and saved or false
+    game = tonumber(tostring(build):match("^%d+%.%d+%.%d+%.(%d+)$"))
+    db = Int(game, 1, MAX_SEQ) and net.build == BUILD and saved or false
     local old = saved.travel
     saved.travel = nil
-    if not (db and type(old) == "table" and old.v == 1 and Int(old.seq, 1, MAX_SEQ)) then return end
+    if not (type(old) == "table" and old.v == 1 and Int(old.seq, 1, MAX_SEQ)) then return end
     local rows, now, prev, at = {}, floor(ns.Env.Now()), 0, 0
-    db.travel = { v = 1, seq = old.seq, rows = rows }
-    if type(old.rows) ~= "table" or #old.rows > LIMIT then return end
+    saved.travel = { v = 1, seq = old.seq, rows = rows }
+    if not db or type(old.rows) ~= "table" or #old.rows > LIMIT then return end
     for i = 1, #old.rows do
         local r = old.rows[i]
-        if type(r) == "table" and r.build == 71427 and Int(r.n, prev + 1, old.seq)
+        if type(r) == "table" and r.build == game and Int(r.n, prev + 1, old.seq)
             and Int(r.at, now - WEEK, now) and r.at > at and Valid(r.kind, r.from, r.to, r.seconds, r.phase) then
             prev, at = r.n, r.at
-            rows[#rows + 1] = { n = r.n, at = r.at, build = 71427, kind = r.kind, from = r.from, to = r.to,
+            rows[#rows + 1] = { n = r.n, at = r.at, build = game, kind = r.kind, from = r.from, to = r.to,
                 seconds = r.seconds, phase = r.phase }
         end
     end
@@ -76,7 +78,7 @@ local function Record(kind, from, to, start, finish, phase)
     if log.seq == MAX_SEQ or (#rows > 0 and rows[#rows].at >= at) then return end
     while #rows >= LIMIT or (rows[1] and rows[1].at < finish - WEEK) do table.remove(rows, 1) end
     db.travel, log.seq = log, log.seq + 1
-    rows[#rows + 1] = { n = log.seq, at = at, build = 71427, kind = kind, from = from, to = to, seconds = seconds, phase = phase }
+    rows[#rows + 1] = { n = log.seq, at = at, build = game, kind = kind, from = from, to = to, seconds = seconds, phase = phase }
 end
 
 local function Near(a, m, x, y, radius)
