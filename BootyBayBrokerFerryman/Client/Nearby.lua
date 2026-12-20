@@ -21,10 +21,20 @@ local function Usable(unit)
     return No(UnitIsPVP(unit)) and No(UnitIsPVPFreeForAll(unit)) and No(UnitIsDeadOrGhost(unit)) and No(UnitOnTaxi(unit))
 end
 
+local function NoTransfer()
+    local seconds, build = GetEvictionTimeRemaining(), ns.Env.Build()
+    if issecretvalue(seconds) or issecretvalue(build) then return false end
+    local major, minor, patch = build:match("^(%d+)%.(%d+)%.(%d+)%.%d+$")
+    if not major then return false end
+    major, minor, patch = tonumber(major), tonumber(minor), tonumber(patch)
+    -- From 1.60.2 the shard transfer HUD stays visible for any number, including zero.
+    if major > 1 or major == 1 and (minor > 60 or minor == 60 and patch >= 2) then return seconds == nil end
+    return Num(seconds) and seconds <= 0
+end
+
 local function Clear()
     if ns.Senses.loading or not Yes(IsPlayerInWorld()) or not No(IsInInstance()) or not No(InCombatLockdown()) then return false end
-    local seconds = GetEvictionTimeRemaining()
-    if not Num(seconds) or seconds > 0 or not No(C_ChatInfo.InChatMessagingLockdown())
+    if not NoTransfer() or not No(C_ChatInfo.InChatMessagingLockdown())
         or not Yes(C_SocialRestrictions.CanReceiveChat()) then return false end
     -- Combat through Chat. The state includes Activating during dispatch, before the active flag is set.
     for kind = 0, 5 do

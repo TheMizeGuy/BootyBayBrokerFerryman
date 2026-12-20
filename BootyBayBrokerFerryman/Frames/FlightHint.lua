@@ -138,6 +138,7 @@ local function DrawClassic()
     if not TaxiFrame:IsShown() then return end
     local leg = FlightLeg()
     local n = Read(leg or Times())
+    if classic.Sweep then classic.Sweep() end
     leg = Ready(leg, n)
     if not leg then
         Clear(classic)
@@ -339,6 +340,18 @@ local function Hook()
     TaxiFrame:HookScript("OnShow", function() DrawClassic() end)
     if type(TaxiNodeOnButtonEnter) == "function" then
         hooksecurefunc("TaxiNodeOnButtonEnter", ClassicEnter)
+    else
+        -- The mixin template binds OnEnter when each button is made. Later shows reuse the buttons.
+        local seen = {}
+        function classic.Sweep()
+            for slot in pairs(stopOf) do
+                local button = _G["TaxiButton" .. slot]
+                if button and not seen[button] then
+                    button:HookScript("OnEnter", ClassicEnter)
+                    seen[button] = true
+                end
+            end
+        end
     end
     EventUtil.ContinueOnAddOnLoaded("Blizzard_FlightMap", AddCanvas)
 end
