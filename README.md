@@ -26,11 +26,13 @@ Ferryman is also on [CurseForge](https://www.curseforge.com/wow/addons/bootybayb
 ## Use
 
 - Alt-click a spot on the world map to plan a trip there.
-- `/ferry`, the Ferryman button on the world map, the addon compartment or a key binding opens "Where to?":
+- The minimap button, a gold boat on the minimap's edge: click it for "Where to?", right-click it for the options,
+  drag it around the minimap. The options can hide or lock it.
+- `/ferry`, the minimap button, the Ferryman button on the world map, the addon compartment or a key binding opens "Where to?":
   pick a spot on the map, a dungeon or raid entrance (sorted by travel time from where you are), your map pin,
   your tracked quest, a party member, end the trip, or the options.
 - Type a place: `/ferry Elwynn Forest 42 65 Goldshire`, or `/ferry 42 65` for the zone you are in.
-- Search for a place: click the round search button (drag it anywhere; an option hides it), or type `/ferry find`,
+- Search for a place: click the round search button (drag it anywhere; the options can hide or lock it), or type `/ferry find`,
   and start typing: `inn`, `bank`, `auc`, `fm`, a town, a zone, a dungeon. Up to six places are listed, the best
   match first and then the nearest by travel time, each with its time once it is planned. Enter or a click starts
   the trip; Escape or a click on the world closes the box. The places come from the game's own files and from
@@ -98,7 +100,7 @@ Ferryman is also on [CurseForge](https://www.curseforge.com/wow/addons/bootybayb
   that did not come from a map pin, offers it as a one-click line in the steps.
 - "Travel planner", the first row of the options, turns Ferryman's own navigation off and on again at once: off, the
   map button, the search button, Alt-click, following a map pin or RestedXP and the run back to your body are gone,
-  and `/ferry`, `/way` where it is Ferryman's, the key bindings and the addon compartment open the options. What another addon draws
+  and `/ferry`, `/way` where it is Ferryman's, the key bindings, the minimap button and the addon compartment open the options. What another addon draws
   through Ferryman (its trips, side trail, round, arrow and places) still shows. Another addon can read and set it
   with `Ferryman.Planner()` and `Ferryman.SetPlanner(on)`.
 
@@ -133,7 +135,7 @@ cursor, plan a trip to my map pin, end the trip, show or hide the steps, search 
 ## Options
 
 One page in the game's Settings panel, under AddOns: the travel planner; show, size and lock the arrow and the steps; draw the trip
-on the world map and the minimap; show the search button; show flight times on the flight map; show other addons'
+on the world map and the minimap; show and lock the search button and the minimap button; show flight times on the flight map; show other addons'
 places on the maps; how close counts as arrived (15 yards); suggest the Hearthstone only when it
 saves at least 5 minutes; use travel spells; change flights on the way (off: a trip never lands at a flight master to
 take another flight there; on, only when that saves at least 1 minute, up to 10); avoid enemy towns and areas too high for your level (off, prefer

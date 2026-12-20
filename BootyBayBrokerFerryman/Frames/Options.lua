@@ -32,6 +32,9 @@ local ROWS = {
     { "mapTrail", true },
     { "miniTrail", true },
     { "findButton", true },
+    { "findLock", false, under = "findButton" },
+    { "minimapButton", true },
+    { "minimapLock", false, under = "minimapButton" },
     { "flightTimes", true },
     { "marks", true },
     { "arriveYards", 15, 5, 50, 1, Yards },
@@ -83,6 +86,7 @@ end
 
 local function Reset()
     Ledger.ResetFrames()
+    ns.MinimapButton.Reset()
     -- Setting an option to what it is publishes, and the frames place themselves again.
     Driver.SetOption("arrow", Live().arrow)
 end

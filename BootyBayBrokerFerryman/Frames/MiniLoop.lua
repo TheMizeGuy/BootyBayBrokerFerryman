@@ -294,7 +294,7 @@ local function View(x, y, rot, r, w, sq, f)
     reach2, outer, again = reach * reach, reach + piece, (r * Look.MARGIN / 2) ^ 2
     count = floor(total * scale / pitchU)
     pitch = count > 0 and total / count or 0
-    mask:SetTexture(ns.Others.Mask(sq, Look.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    ns.Others.Apply(mask, sq, Look.ART)
     Drop()
 end
 

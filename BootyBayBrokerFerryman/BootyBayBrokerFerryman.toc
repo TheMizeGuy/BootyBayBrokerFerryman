@@ -2,9 +2,11 @@
 ## Title: BootyBayBroker Ferryman
 ## Notes: The fastest way from here to there, and an arrow to follow.
 ## Author: Meipath LLC
-## Version: 0.12.10
+## Version: 0.12.11
 ## SavedVariables: FerrymanDB
 ## AddonCompartmentFunc: Ferryman_Key
+## AddonCompartmentFuncOnEnter: Ferryman_KeyEnter
+## AddonCompartmentFuncOnLeave: Ferryman_KeyLeave
 ## IconAtlas: FlightMasterFerry
 
 Data\Network.lua
@@ -64,6 +66,7 @@ Frames\MapTrail.lua
 Frames\FlightHint.lua
 Frames\Entry.lua
 Frames\FindBox.lua
+Frames\MinimapButton.lua
 Frames\Options.lua
 Frames\MiniMarks.lua
 Frames\MapMarks.lua

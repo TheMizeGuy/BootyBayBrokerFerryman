@@ -17,19 +17,23 @@ M.BUTTON, M.Y = 28, 120          -- the button; default: top centre, its top thi
 M.WIDTH, M.FIELD, M.ROW, M.SHORT, M.ROWS = 260, 24, 34, 22, 7    -- the box, its field, a row of two lines and of one
 M.INSET, M.GAP, M.LETTERS = 8, 4, 60
 M.SHADE = 0.6                    -- black under the field
+M.PRESS = 0.8                    -- a round button's icon while it is held (the minimap button's too)
 -- a place's name in the client's own gold; a row that says what is not here; second lines and the hint
 M.GOLD, M.WHITE, M.GREY = { 1, 0.82, 0 }, { 1, 1, 1 }, { 0.68, 0.68, 0.68 }
 
-local floor, min, max = math.floor, math.min, math.max
+local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 local T, Ledger, Finder = ns.T, ns.Ledger, ns.Finder
 Finder.Texts(T)
 
-local button, frame, edit, left, right, back, glass
+local button, frame, edit, left, right, back, glass, mark
 local rows, shown, art = {}, {}, {}
 local unit, laidB, laidF = 1, 0, 0       -- UI units per physical pixel; the unit the button and the box were laid out at
 local sel, selE, moved = 0, 0, false     -- the row chosen by Enter, its entry, and whether the player moved it there
 local focus = 0                  -- frames until the box asks for the keyboard
-local dragging = false
+local dragging, held = false, false
+local placedX, placedY = false, false    -- the button's offsets as Ferryman last set them
+-- What the last publish of the options found: the button on, locked, its saved place, the screen
+local on0, lock0, savedX, savedY, unit0, w0, h0 = nil, false, false, false, false, false, false
 
 local function Put(fs, text)
     if shown[fs] ~= text then
@@ -76,11 +80,25 @@ local function LayBox()
     end
 end
 
--- The button's centre from the screen's, saved or default; the box hangs under it, or stands over it where the
--- screen ends first, its field at the same height whatever is listed. True when the box was laid out anew.
-local function Place()
+local function Unit()
     local _, height = GetPhysicalScreenSize()
-    unit = 768 / ((height and height > 0 and height or 768) * UIParent:GetEffectiveScale())
+    return 768 / ((height and height > 0 and height or 768) * UIParent:GetEffectiveScale())
+end
+
+-- Where Ferryman put it: the screen's child, its one point the screen's centre at the offsets it set last. Another
+-- addon that took it or moved it keeps it.
+local function Stands()
+    if not placedX then return true end
+    if button:GetParent() ~= UIParent or button:GetNumPoints() ~= 1 then return false end
+    local p, rel, rp, x, y = button:GetPoint(1)
+    return p == "CENTER" and rel == UIParent and rp == "CENTER" and abs(x - placedX) < 0.01 and abs(y - placedY) < 0.01
+end
+
+-- The button's centre from the screen's, saved or default, while it stands (or after its own drag, force); the box
+-- hangs under it, or stands over it where the screen ends first, its field at the same height whatever is listed.
+-- True when the box was laid out anew.
+local function Place(force)
+    unit = Unit()
     local w, h = UIParent:GetWidth(), UIParent:GetHeight()
     local x, y = Ledger.FramePos("find")
     if not x then
@@ -90,13 +108,14 @@ local function Place()
     local cap = floor(h / (2 * unit)) * unit
     local radius = Even(M.BUTTON) / 2
     y = max(radius - cap, min(cap - radius, Px(y)))
-    if button and laidB ~= unit then
-        laidB = unit
-        LayButton()
-    end
-    if button and not dragging then
+    if button and not dragging and (force or Stands()) then
+        if laidB ~= unit then
+            laidB = unit
+            LayButton()
+        end
+        placedX, placedY = Px(x), y
         button:ClearAllPoints()
-        button:SetPoint("CENTER", UIParent, "CENTER", Px(x), y)
+        button:SetPoint("CENTER", UIParent, "CENTER", placedX, placedY)
     end
     if not frame then return false end
     local tall = Even(M.FIELD) + Px(M.GAP) + M.ROWS * Px(M.ROW)
@@ -293,7 +312,22 @@ function M.Toggle()
     if frame and frame:IsShown() then M.Close() else M.Open() end
 end
 
+-- The icon darkened while the button is held, and given back as it was.
+local r, g, b, a = 1, 1, 1, 1
+local function Press()
+    if held then return end
+    held, r, g, b, a = true, mark:GetVertexColor()
+    mark:SetVertexColor(r * M.PRESS, g * M.PRESS, b * M.PRESS, a)
+end
+local function Release()
+    if not held then return end
+    held = false
+    mark:SetVertexColor(r, g, b, a)
+end
+
+-- Locked, the button takes no drag at all: a click that wobbles is still a click.
 local function DragStart()
+    if ns.Driver.Snapshot().options.findLock then return end
     GameTooltip:Hide()
     M.Close()
     dragging = true
@@ -302,12 +336,14 @@ end
 
 -- Also the button's OnHide: a frame hidden mid-drag may never be told the drag ended.
 local function DragStop()
+    Release()
     if not dragging then return end
     button:StopMovingOrSizing()
     dragging = false
     local x, y = button:GetCenter()
     Ledger.SetFramePos("find", x - UIParent:GetWidth() / 2, y - UIParent:GetHeight() / 2)
-    Place()
+    savedX, savedY = Ledger.FramePos("find")
+    Place(true)
 end
 
 -- The round art of the map's own button (Entry), at the button's size, around a magnifying glass: each piece with
@@ -326,32 +362,47 @@ local function CreateButton()
     button:SetClampedToScreen(true)
     button:SetDontSavePosition(true)
     Art("BACKGROUND", 0, 25, 3, 4, FILE.back)
-    Art("ARTWORK", 0, 16, 8, 8):SetAtlas(M.ATLAS.icon)
+    mark = Art("ARTWORK", 0, 16, 8, 8)
+    mark:SetAtlas(M.ATLAS.icon)
     Art("OVERLAY", 1, 54, 0, 0, FILE.ring)
     button:SetHighlightTexture(FILE.glow, "ADD")
     button:EnableMouse(true)
     button:RegisterForClicks("LeftButtonUp")
     button:RegisterForDrag("LeftButton")
     button:SetScript("OnClick", M.Toggle)
+    button:SetScript("OnMouseDown", Press)
+    button:SetScript("OnMouseUp", Release)
     button:SetScript("OnDragStart", DragStart)
     button:SetScript("OnDragStop", DragStop)
     button:SetScript("OnHide", DragStop)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine(T.TIP_FIND)
+        GameTooltip:AddLine(lock0 and T.TIP_FIND_LOCKED or T.TIP_FIND)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
--- The button follows its option, and a change of the screen or of its saved place: Entry hands on every publish
--- of the options.
+-- Entry hands on every publish of the options. The button is shown or hidden when its option or the planner changed,
+-- and placed at the login, then, after Reset positions and after a change of the screen or the UI scale, only while it
+-- stands where Ferryman put it: a fight or another option leaves it where another addon put it.
 function M.OnChange(snapshot)
-    if not next(snapshot.options) then return end
-    local on = snapshot.options.findButton and snapshot.options.planner
-    if not snapshot.options.planner then M.Close() end
-    if on and not button then CreateButton() end
-    if button then button:SetShown(on) end
-    if Place() and frame:IsShown() then Redraw(Finder.Rows(), "figures") end
+    local o = snapshot.options
+    if not next(o) then return end
+    local on, lock = o.findButton and o.planner or false, o.findLock or false
+    if not o.planner then M.Close() end
+    local made = on and not button
+    if made then CreateButton() end
+    local x, y = Ledger.FramePos("find")
+    local u, w, h = Unit(), UIParent:GetWidth(), UIParent:GetHeight()
+    local again = on ~= on0 or x ~= savedX or y ~= savedY or u ~= unit0 or w ~= w0 or h ~= h0
+    if button and on ~= on0 then
+        if on then button:Show() else button:Hide() end
+    end
+    if button and (made or lock ~= lock0) then
+        if lock then button:RegisterForDrag() else button:RegisterForDrag("LeftButton") end
+    end
+    on0, lock0, savedX, savedY, unit0, w0, h0 = on, lock, x, y, u, w, h
+    if again and Place() and frame:IsShown() then Redraw(Finder.Rows(), "figures") end
 end
 

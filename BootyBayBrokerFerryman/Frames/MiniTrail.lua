@@ -276,7 +276,7 @@ local function View(x, y, rot, r, w, sq)
     scale, ox, oy = w / 2 / r, x, y
     lastF, cosF, sinF = 0, scale, 0
     again = (r * M.MARGIN / 2) ^ 2
-    mask:SetTexture(ns.Others.Mask(sq, M.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    ns.Others.Apply(mask, sq, M.ART)
     for k = 1, M.BEADS do
         slotN[k], slotU[k] = 0, false
     end

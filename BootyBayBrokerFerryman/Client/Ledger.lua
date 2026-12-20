@@ -4,7 +4,7 @@ local M = {}
 ns.Ledger = M
 
 M.SCHEMA, M.SAMPLE_GAP, M.SAMPLE_TRIES, M.MATCH, M.TRIP_KEEP, M.MAX_CHARS = 3, 0.5, 6, 30, 1800, 50
-M.LOADING = 10
+M.LOADING, M.ANGLE = 10, 160      -- M.ANGLE: where the minimap button starts, in degrees
 
 local huge, abs, floor, max, min = math.huge, math.abs, math.floor, math.max, math.min
 local OPTIONS = { planner = { "b", true }, arrow = { "b", true }, arrowScale = { "s", 1, 0.5, 2 }, arrowLock = { "b", false },
@@ -13,7 +13,8 @@ local OPTIONS = { planner = { "b", true }, arrow = { "b", true }, arrowScale = {
     hearthMinSave = { "i", 5, 1, 30 }, caution = { "i", 0, 0, 2 }, followPin = { "b", true },
     drivePin = { "b", false }, arriveSound = { "b", false }, followGuide = { "b", true }, corpseRun = { "b", true },
     findButton = { "b", true }, splitFlights = { "b", false }, splitMinSave = { "i", 1, 1, 10 }, flightTimes = { "b", true },
-    marks = { "b", true }, arrivalTimes = { "b", true }, shareTimes = { "b", false } }
+    marks = { "b", true }, arrivalTimes = { "b", true }, shareTimes = { "b", false }, findLock = { "b", false },
+    minimapButton = { "b", true }, minimapLock = { "b", false } }
 local KINDS = { point = 1, entrance = 1, pin = 1, quest = 1, party = 1, stop = 1 }
 local LEGS = { walk = 1, flight = 1, boat = 1, zeppelin = 1, tram = 1, lift = 1, portal = 1, hearth = 1, spell = 1 }
 local ALL = { true, true, true, true, true, true }
@@ -127,6 +128,9 @@ local function Validate()
     db.frames = Keep(db.frames, function(k, f)
         return (k == "pointer" or k == "steps" or k == "find") and Tbl(f) and Num(f.x, -1e4, 1e4) and Num(f.y, -1e4, 1e4)
     end)
+    -- The minimap button's: LibDBIcon's db while it holds the button; a lock it was given there is the option's.
+    local mm = Keep(db.minimap, function(k, v) return (k == "hide" or k == "lock") and v == true or k == "minimapPos" and Num(v, 0, 360) end)
+    db.minimap, mm.minimapPos, db.options.minimapLock = mm, mm.minimapPos or M.ANGLE, db.options.minimapLock or mm.lock == true
     local a = Tbl(db.account) and db.account or {}
     local f, l = a.fly, a.loading
     db.account = a
@@ -209,6 +213,7 @@ function M.SetOption(key, v)
     if (key == "planner" or key == "arrivalTimes" or key == "shareTimes") and db.options[key] ~= v then
         ns.ArrivalTimes.OptionChanged()
     end
+    if key == "minimapButton" then db.minimap.hide = not v elseif key == "minimapLock" then db.minimap.lock = v end
     db.options[key] = v
     return true
 end
@@ -315,10 +320,7 @@ function M.Tick(env)
     if net then ns.Learn.Tick(env) end
     return changes ~= before
 end
-function M.Taxi(nodes, n, uiMap)
-    if not net then return nil, false end
-    return ns.Learn.Taxi(nodes, n, uiMap)
-end
+function M.Taxi(nodes, n, uiMap) if not net then return nil, false end return ns.Learn.Taxi(nodes, n, uiMap) end
 function M.Flight() return ns.Learn.Flight() end
 function M.Ride() return ns.Learn.Ride() end
 function M.Timetable(v, now, out, c) return ns.ArrivalTimes.Timetable(v, now, out, c) end
@@ -438,12 +440,10 @@ function M.SavedTrip()
     local t = char.trip
     return t and Now() - t.t < M.TRIP_KEEP and Spec(t) or nil
 end
-function M.FramePos(name)
-    local f = db.frames[name]
-    if f then return f.x, f.y end
-end
+function M.FramePos(name) local f = db.frames[name] if f then return f.x, f.y end end
 function M.SetFramePos(name, x, y) if Num(x) and Num(y) then db.frames[name] = { x = x, y = y } end end
 function M.ResetFrames() db.frames = {} end
+function M.Minimap() return db.minimap end
 function M.Hello() return char.hello == true end
 function M.DiedIn(map) if map ~= nil then char.diedIn = map or nil end return char.diedIn end     -- Driver.Login checks it
 function M.Seen() acct.seen = Tbl(acct.seen) and acct.seen or {} return acct.seen end

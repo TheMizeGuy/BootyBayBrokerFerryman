@@ -74,11 +74,18 @@ end
 function M.Alt() return On(IsAltKeyDown()) and not On(IsShiftKeyDown()) and not On(IsControlKeyDown()) end
 
 -- The minimap's mask as another addon or the client last set it after Ferryman loaded; Ferryman's folder loads
--- before the addons that reshape the minimap.
+-- before the addons that reshape the minimap. The client's own round mask, which it sets by its atlas name at every
+-- change of Rotate Minimap (UI/Blizzard_Minimap/Camelot/Minimap.lua:11), reads as no mask: the map is round again.
+M.ROUND = "ui-hud-minimap-frame-generic-mask"
 local mask = false
 if type(Minimap) == "table" and type(Minimap.SetMaskTexture) == "function" then
     hooksecurefunc(Minimap, "SetMaskTexture", function(_, tex)
-        if not Secret(tex) and (type(tex) == "string" and tex ~= "" or Num(tex) and tex > 0) then mask = tex end
+        if Secret(tex) then return end
+        if tex == M.ROUND then
+            mask = false
+        elseif type(tex) == "string" and tex ~= "" or Num(tex) and tex > 0 then
+            mask = tex
+        end
     end)
 end
 -- The minimap's shape: the mask seen set (drawn to its square's corners), else whether the shape convention says
@@ -88,4 +95,14 @@ function M.Shape() return mask or ns.Env.MinimapSquare() end
 function M.Mask(shape, art)
     if type(shape) == "string" or type(shape) == "number" then return shape end
     return art .. (shape and "TrailMaskSquare.tga" or "TrailMask.tga")
+end
+-- Puts that mask on a minimap frame's mask texture, clamped to black: a name the client knows as an atlas by its atlas,
+-- anything else as a file.
+local CLAMP = "CLAMPTOBLACKADDITIVE"
+function M.Apply(tex, shape, art)
+    if type(shape) == "string" and type(C_Texture) == "table" then
+        local ok, atlas = pcall(C_Texture.GetAtlasInfo, shape)
+        if ok and not Secret(atlas) and type(atlas) == "table" then return tex:SetAtlas(shape, false, nil, nil, CLAMP, CLAMP) end
+    end
+    tex:SetTexture(M.Mask(shape, art), CLAMP, CLAMP)
 end

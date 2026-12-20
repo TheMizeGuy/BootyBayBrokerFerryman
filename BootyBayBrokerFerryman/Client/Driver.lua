@@ -24,6 +24,7 @@ M.due = false           -- a replan waits for the running job to end and for REP
 M.stale = false         -- the next proven plan replaces the trip on screen even when it is no better
 M.held = false          -- the last plan left a cast out for a fight
 M.loading = false       -- a loading screen is open
+M.entered = false       -- the world was entered since the login: its first loadEnd, published as "option" (6.15)
 M.rideT = 0             -- when the present ride began, or its last loading screen ended
 M.retry = { landmass = false, x = 0, y = 0, at = 0 }    -- where and when the position was last tried
 M.ashore = { leg = false, landmass = 0, x = 0, y = 0, at = 0 }    -- the ride's vessel set down at another call
@@ -422,6 +423,7 @@ function M.Fact(fact, a, b)
     local inTick, state, trip = ns.Tick.running, snap.state, snap.trip
     local env = inTick and Env.now or Env.Read()
     if fact == "loadStart" then M.loading = true end
+    if fact == "loadEnd" and not M.entered then M.entered = true Lead.Mark("option") end
     Ledger.Note(fact, env, a, b)
     ns.Side.Fact(fact, a)
     ns.Marks.Fact(fact)

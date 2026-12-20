@@ -104,7 +104,7 @@ local function View(lm, x, y, rot, r, w, sq)
     scale, ox, oy = w / 2 / r, x, y
     lastF, cosF, sinF = 0, scale, 0
     again = (r * M.MARGIN / 2) ^ 2
-    mask:SetTexture(ns.Others.Mask(sq, M.ART), "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    ns.Others.Apply(mask, sq, M.ART)
     for k = 1, made do tx[k] = false end
 end
 

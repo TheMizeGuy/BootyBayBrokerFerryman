@@ -190,6 +190,11 @@ T.FIND_WORDS_BOAT = "boat ship dock"
 T.FIND_WORDS_ZEPPELIN = "zeppelin zep dock"
 T.FIND_WORDS_TRAM = "tram"
 T.TIP_FIND = "Search for a place. Drag to move."
+T.TIP_FIND_LOCKED = "Search for a place."
+T.TIP_TITLE = "BootyBayBroker Ferryman"
+T.TIP_LEFT = "Left-click: plan a trip"
+T.TIP_RIGHT = "Right-click: open the options"
+T.TIP_DRAG = "Drag: move this button around the minimap"
 
 -- What Ferryman has learned, bench, check
 T.L_HEAD = "What Ferryman has learned:"
@@ -254,6 +259,12 @@ local function OptionTexts()
     T.OPT_MINITRAIL_TIP = "Marks the way ahead on the minimap while you walk."
     T.OPT_FINDBUTTON = "Show the search button"
     T.OPT_FINDBUTTON_TIP = "Shows a button that opens a box where you type where you want to go."
+    T.OPT_FINDLOCK = "Lock the search button"
+    T.OPT_FINDLOCK_TIP = "Stops the search button from being dragged by accident."
+    T.OPT_MINIMAPBUTTON = "Show the minimap button"
+    T.OPT_MINIMAPBUTTON_TIP = "Shows Ferryman's button on the edge of the minimap."
+    T.OPT_MINIMAPLOCK = "Lock the minimap button"
+    T.OPT_MINIMAPLOCK_TIP = "Stops the minimap button from being dragged by accident."
     T.OPT_FLIGHTTIMES = "Show flight times on the flight map"
     T.OPT_FLIGHTTIMES_TIP = "Adds the time of the flight to a flight master's tooltip when you point at it on the flight map."
     T.OPT_MARKS = "Show other addons' places on the maps"
@@ -312,7 +323,6 @@ T.FMT_COUNT = "%d:%02d"
 T.FMT_COUNT_H = "%d:%02d:%02d"
 
 local function Round(x, step) return floor(x / step + 0.5) * step end
-
 -- Under 90 s in seconds; under 90 min in whole minutes (at least 2); else hours and minutes.
 function T.Time(seconds)
     seconds = max(seconds, 0)
@@ -321,7 +331,6 @@ function T.Time(seconds)
     if seconds < 5400 then return format(T.FMT_MIN, max(minutes, 2)) end
     return format(T.FMT_HOUR, floor(minutes / 60), minutes % 60)
 end
-
 -- A countdown, to the second: under a minute in seconds, then minutes and seconds, from an hour hours too.
 function T.Count(seconds)
     seconds = Round(max(seconds, 0), 1)
@@ -329,29 +338,24 @@ function T.Count(seconds)
     if seconds < 3600 then return format(T.FMT_COUNT, floor(seconds / 60), seconds % 60) end
     return format(T.FMT_COUNT_H, floor(seconds / 3600), floor(seconds / 60) % 60, seconds % 60)
 end
-
 function T.Yards(yards)
     yards = max(yards, 0)
     return format(T.FMT_YD, Round(yards, yards < 100 and 1 or yards < 1000 and 5 or 50))
 end
-
 -- The local time of day of a server-time moment, in the player's 12 or 24 hour setting.
 function T.Clock(moment)
     local d = date("*t", floor(moment))
     return GameTime_GetFormattedTime(d.hour, d.min, true)
 end
-
 local RIDE = {
     flight = "RIDE_FLIGHT", boat = "RIDE_BOAT", zeppelin = "RIDE_ZEPPELIN", tram = "RIDE_TRAM", portal = "RIDE_PORTAL",
     hearth = "RIDE_CAST", spell = "RIDE_CAST",
 }
-
 local function ShownTrip()
     local driver = ns.Driver
     local snapshot = driver and driver.Snapshot and driver.Snapshot()
     return snapshot and snapshot.trip or nil
 end
-
 function T.SpellName(id) return C_Spell.GetSpellName(id) or ("#" .. tostring(id)) end
 -- A spell leg names the item it uses, else the spell; both names come from the client.
 local function CastName(leg)
@@ -363,7 +367,6 @@ local function CastName(leg)
     end
     return T.STEP_SPELL, T.SpellName(leg.ref)
 end
-
 -- trip is optional: the trip the leg belongs to, else the trip on screen. A walk is named by what it leads to:
 -- the ride or lift after it, the spot where the ground ends before the swim that ends the trip, or the trip's end.
 function T.Step(leg, isLast, trip)
@@ -397,7 +400,6 @@ function T.Step(leg, isLast, trip)
     end
     return format(T["STEP_" .. string.upper(kind)], name)
 end
-
 function T.Riding(leg)
     local kind = leg.kind
     if kind == "lift" then return T.RIDE_LIFT end
@@ -417,7 +419,6 @@ end
 function T.Under(leg, count, what, source)
     return count and T.Pier(count, what, leg.tag == "phaseEst", source) or T.Tag(leg)
 end
-
 -- Outside reports never establish that the zeppelin is boarding.
 function T.Pier(seconds, what, est, source)
     if what == "every" then return format(T.PIER_EVERY, T.Time(seconds)) .. (est and "\n" .. T.TAG_TIMETABLE or "") end
@@ -433,7 +434,6 @@ function T.Pier(seconds, what, est, source)
     if what == "arrives" then return T.Lands(seconds, true) end
     return seconds < 0.5 and T.LEAVES_NOW or format(T.PIER_BOARD, T.Count(seconds))
 end
-
 -- A flight's landing (INTERFACES 5.5.13), or a vessel's arrival at its next call, counted down.
 function T.Lands(seconds, vessel)
     if seconds < 0.5 then return vessel and T.PIER_ARRIVING or T.LANDS_NOW end

@@ -386,11 +386,12 @@ BINDING_NAME_FERRYMAN_STOP = T.BINDING_STOP
 BINDING_NAME_FERRYMAN_STEPS = T.BINDING_STEPS
 BINDING_NAME_FERRYMAN_FIND = T.BINDING_FIND
 
--- The compartment calls with the addon's name.
-function Ferryman_Key(action)
+-- The compartment and the minimap button call with the addon's name and the mouse button.
+function Ferryman_Key(action, mouse)
     if not ready then
         Say(T.E_OFF)
     elseif not Driver.Snapshot().options.planner then Options()
+    elseif action == ADDON and mouse == "RightButton" then Options()
     elseif action == "WHERETO" or action == ADDON then
         M.Menu()
     elseif action == "CURSOR" then
@@ -433,12 +434,13 @@ local function Login()
     CreateButton()
 end
 
--- The first publish that carries the options is the login's; without one the data did not load. The finder's
--- button hears of the options here: a subscriber of its own would make a tick's spread a frame longer.
+-- The first publish that carries the options is the login's; without one the data did not load. The minimap's button
+-- hears of every publish here, the finder's of the options: a subscriber more would make a tick's spread longer.
 function M.OnChange(snapshot, what)
     if not ready and next(snapshot.options) then
         Login()
     end
+    ns.MinimapButton.OnChange(snapshot, what)
     if what ~= "option" then return end
     ns.FindBox.OnChange(snapshot)
     if button then button:SetShown(snapshot.options.planner == true) end

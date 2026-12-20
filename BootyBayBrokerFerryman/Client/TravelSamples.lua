@@ -51,14 +51,16 @@ end
 function M.Attach(saved, build, network)
     Cancel()
     net, loading = network or ns.Net, false
-    game = tonumber(tostring(build):match("^%d+%.%d+%.%d+%.(%d+)$"))
-    db = Int(game, 1, MAX_SEQ) and net.build == BUILD and saved or false
+    local g = tonumber(tostring(build):match("^%d+%.%d+%.%d+%.(%d+)$"))
+    db = Int(g, 1, MAX_SEQ) and net.build == BUILD and saved or false
+    game = db and g or false
     local old = saved.travel
     saved.travel = nil
     if not (type(old) == "table" and old.v == 1 and Int(old.seq, 1, MAX_SEQ)) then return end
-    local rows, now, prev, at = {}, floor(ns.Env.Now()), 0, 0
+    local rows, prev, at = {}, 0, 0
     saved.travel = { v = 1, seq = old.seq, rows = rows }
     if not db or type(old.rows) ~= "table" or #old.rows > LIMIT then return end
+    local now = floor(ns.Env.Now())
     for i = 1, #old.rows do
         local r = old.rows[i]
         if type(r) == "table" and r.build == game and Int(r.n, prev + 1, old.seq)
