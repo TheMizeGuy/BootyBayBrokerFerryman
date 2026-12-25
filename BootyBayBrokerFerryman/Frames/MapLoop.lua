@@ -1,9 +1,7 @@
 local ADDON, ns = ...
 
--- The loop (INTERFACES 5.5.16, 6.11) on the world map: dots along the whole closed way, under the trip's lines
--- and the side trail's dots, in a pool of lines of its own on a frame of its own at the marks' level, under every pin
--- of the client's. It does not subscribe: MapTrail lays it when it draws and when the loop changes, and sets its
--- thickness when a zoom settles.
+-- The loop on the world map: a closed way another addon handed over, as even dots under the trip's
+-- lines and every pin. MapTrail lays it, and sets its thickness when a zoom settles.
 local M = {}
 ns.MapLoop = M
 
@@ -52,13 +50,11 @@ local function Put(f, x1, y1, x2, y2, t, cw, ch)
     end
 end
 
--- The loop (3.10's loop, or false) on the map of MapPath's last build, thick the trip's line thickness: a dot every
--- pitch along the whole closed way from its first point, the pitch widened evenly until the loop fits the pool; a
--- point the map cannot place breaks it there. Only on a map that places its points by arithmetic: elsewhere each
--- would cost client calls. Dots not laid are hidden. f, MapTrail's frame, covers the canvas as the dots' own does.
+-- A dot every pitch, widened evenly until the whole way fits `LINES`. Only on a map that places
+-- points by arithmetic: elsewhere each point would cost client calls.
 function M.Lay(f, loop, thick, cw, ch)
     M.n = 0
-    -- read at each laying: another addon may insert levels of its own under that one after the holder was made
+    -- Read at each laying: another addon may insert frame levels below the dig sites' later.
     if holder then M.Level(holder) end
     local n, P = loop and loop.n or 0, ns.MapPath
     if n > 0 and P.Arith(loop.landmass, loop.x[1], loop.y[1]) then
@@ -72,7 +68,7 @@ function M.Lay(f, loop, thick, cw, ch)
         local k = min(floor(total / (M.PITCH * u)), M.LINES)
         if k > 0 then
             local pitch, len, t = total / k, M.DOT * u, Thickness(thick)
-            -- d: the way from point 1 to the next dot's start, or to its end once (x1, y1) is that start; e: to point i
+            -- `d`: the way to the next dot's start, with `x1` set to its end; `e`: to (`ax`, `ay`).
             local d, e, dots, x1, y1 = 0, 0, 0, false, 0
             ax, ay = To(m, x[1], y[1])
             for i = 2, n + 1 do
@@ -106,7 +102,7 @@ function M.Lay(f, loop, thick, cw, ch)
     end
 end
 
--- The frame at the dig site's level as the map gives it now, moved only when it changed (6.11, 6.13).
+-- The dig sites' level is the lowest of the client's pins, so all of them draw over this.
 function M.Level(frame)
     local level = WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel("PIN_FRAME_LEVEL_DIG_SITE")
     if type(level) == "number" and frame:GetFrameLevel() ~= level then
@@ -114,7 +110,7 @@ function M.Level(frame)
     end
 end
 
--- MapTrail's settling: dot k at the trip's line thickness thick; 1 when it called the client.
+-- Returns 1 when it called the client: MapTrail limits the calls a zoom makes in one frame.
 function M.Thick(k, thick)
     local t = Thickness(thick)
     if thickOf[k] == t then return 0 end

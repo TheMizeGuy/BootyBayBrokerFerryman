@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
--- The tick's rows of INTERFACES 5.5.4: what one look at the player does in each state (5.5.3, 5.5.6).
+-- What one look at the player, a tick, does in each state of the trip.
 local M = {}
 ns.Tick = M
 
@@ -12,7 +12,7 @@ local snap = Lead.snap
 local EPS, FLIGHT_REACH = 0.001, 100
 local FM, CASTS = { [1] = true }, { hearth = true, spell = true }
 local THROUGH = { tram = true, portal = true, hearth = true, spell = true }
-local COOL, LANDED = 2, 3       -- seconds: longer than a global cooldown; a cast's landing is known
+local COOL, LANDED, OPEN = 2, 3, 60     -- seconds: longer than a global cooldown; a cast's landing is known; a mage's portal stays
 local fastRan, offT, offFar, offId, offAt, airTicks, second = false, false, false, 0, 0, 0, 0    -- offId, offAt: no trip is kept
 local coolT = false             -- since when the cast leg at hand has read not ready
 
@@ -35,8 +35,9 @@ end
 local function Departure(tt, off, now)
     return ns.Clock.Next(tt, off, now - (tt.tier == "about" and math.min(tt.u, ns.Clock.MISS) or tt.u))
 end
--- A wait holds its departure through the miss allowance. An estimate too wide to tell the vessel is in
--- (half the stay or more) gives only its departure.
+-- Seconds until the vessel next arrives or leaves, which of the two, and where the time comes from.
+-- `depart` is a departure already being counted down to. An estimate whose doubt is half the stay
+-- or more cannot tell whether the vessel is in, so it gives only the departure.
 local function Due(v, c, now, tt, depart)
     if not tt then return Ledger.Knowledge().vessels[v].period, "every", false end
     local about = tt.tier == "about"
@@ -46,7 +47,7 @@ local function Due(v, c, now, tt, depart)
     return max(0, left), about and "aboutLeaves" or "leaves", tt.source or false
 end
 
--- The dock list (5.5.12): running calls of the player's faction within NEAR yards, kept to KEEP.
+-- The docks near the player: listed within `NEAR` yards, and kept until `KEEP`.
 local place = { kind = "stop", anchor = 0, landmass = 0, x = 0, y = 0 }
 function M.Docks(env)
     local docks, Net, know, Senses, n, was = snap.docks, ns.Net, Ledger.Knowledge(), ns.Senses, 0, snap.docks.n
@@ -73,8 +74,8 @@ function M.Docks(env)
             end
         end
     end
-    -- On the tram's own map, at the player's own pace: the nearer platform's one way, its phase not known (W11). A
-    -- read of no time (another read this frame, the first after a reload) says nothing of the pace: the list stands.
+    -- On the tram's map the nearer platform is listed, but only at the player's own pace: from a
+    -- moving train it would soon be wrong. With no time passed (`dt` 0) the list stays.
     if can and n == 0 and env.landmass == Net.TramMap and (env.dt > 0 and env.moved <= 1.5 * max(know.vLand, know.vSwim,
         env.run or 0) * env.dt or env.dt == 0 and was == 1 and docks[1].kind == "tram") then
         local eA, eB, pA = Net.TramStops()
@@ -98,8 +99,8 @@ function M.Dock(env)    -- the event entry: with no trip, a dock, a timed flight
     end
 end
 
--- The flight timer (5.5.13): where the flight lands, chosen in the window or the trip's own, and when; else the
--- deck's next call. over: the tick saw the landing (off the taxi, a flight record is one no event told), or a death.
+-- Where and when the flight lands, or the boat, zeppelin or train arrives. `over`: the ride has
+-- ended, even if no event said so. `from` and `ago`: the platform it left and the seconds since.
 local flyAt, tramTo, tramAt = false, false, 0     -- the train under way (R4): its far door, and when it left
 function M.Fly(env, over, from, ago)
     local f, Net, know, leg, r = not over and env.taxi and Ledger.Flight(), ns.Net, Ledger.Knowledge(), snap.leg, not over and Ledger.Ride()
@@ -130,8 +131,8 @@ function M.Fly(env, over, from, ago)
     M.Dock(env)
 end
 
--- The position can be trusted (5.5.6): at rest for half a second, or running and this read in step with the
--- previous one, so a player who keeps moving after a loading screen is not left without a trip.
+-- Right after a loading screen the position can be wrong. It counts once the player rests, or once
+-- two reads fit the player's speed, so that one who runs on is led again too.
 local function Settled(env)
     if env.still >= 0.5 then return true end
     local know, was = Ledger.Knowledge(), Driver.was
@@ -139,14 +140,14 @@ local function Settled(env)
         and env.moved <= 1.5 * max(know.vLand, know.vSwim) * env.dt
 end
 
--- Arrival (5.5.6 b): walking within the arrival distance of where the trip ends, on its level, whichever
--- leg is at hand: a player who got there their own way has arrived.
+-- A player who got there their own way has arrived too. The level has to match.
 local function Arrived(env)
     local G = ns.Ground
-    -- a body: CORPSE_IN_RANGE ends the run; one inside an instance, its entrance's place, as a trip there (decision 125)
+    -- The client's `CORPSE_IN_RANGE` ends the run to a body. Only for a body in an instance (`ref`
+    -- above 0) does the run end at the entrance, as a trip there does.
     if snap.dest.kind == "stop" or Lead.Corpse() and snap.dest.ref == 0 then return false end
     local goal, trip = Lead.Request().goal, snap.trip
-    -- a trip that ends where the ground does (trip.moved) arrives where its last step ends, on any level
+    -- `trip.moved`: no walk leads to the goal, so the trip ends with its last step, on any level.
     local at = trip.moved and trip.legs[trip.n].to or goal
     if not Lead.Near(env, at, snap.options.arriveYards) then return false end
     if at ~= goal or goal.n == 0 then return true end
@@ -158,8 +159,8 @@ local function Arrived(env)
     return false
 end
 
--- A party member who is the destination has moved on: the destination follows. The member is known by name:
--- when the group changes they are found again, or the destination stays where they were last seen.
+-- The member is found by name, because a change of the group moves the indexes. When they are gone,
+-- the destination stays where they were last seen.
 local function PartyMoved()
     local dest = snap.dest
     if dest.kind ~= "party" then return false end
@@ -180,7 +181,7 @@ local function PartyMoved()
     return true
 end
 
--- The player stands on a piece the data has as indoors: a plan from here leads out by its doors (5.5.6).
+-- Whether the data has the player indoors too: only then does a plan from here use the doors.
 local function Inside(env)
     local R, G = ns.Request, ns.Ground
     return G.Has(env.landmass) and R.Regions(env) > 0 and R.Ground(G.Indoors, env.landmass, G.found[1]) == true
@@ -203,10 +204,9 @@ function TICK.walking(env)
     if not last and (progress == 2 or not leg.trail and Lead.Near(env, leg.to, ns.Trip.EndReach(trip, trip.at))) then
         return Lead.Next(env)
     end
-    -- Off the way (5.5.6), on walking data: the fast tick keeps running so the three seconds are measured finely.
-    -- The trip leads on (the arrow and the beads lead back to the way ahead) until the way from here takes its
-    -- place. Indoors, at rest, it counts from OFF_INDOORS, when a look puts the player on an indoors piece. Not
-    -- while the player gains on a side trail (5.5.15).
+    -- Off the way for `OFF_SECONDS`: the trip leads on until a new one from here replaces it.
+    -- Indoors the limit is closer, but only for a player at rest whom the data has indoors too. The
+    -- fast tick keeps running to time it.
     offFar = trip.off > Driver.OFF_YARDS
     if (offFar or env.indoors and env.still > 0 and trip.off > Driver.OFF_INDOORS)
         and not (snap.broken or Driver.stale or Side.Held(env.now))
@@ -224,7 +224,7 @@ function TICK.walking(env)
     else
         offT = false
     end
-    -- A start on several regions is settled by walking the trail away from it (INTERFACES 16.8).
+    -- `doubt`: the plan was unsure which level the start was on. Following the trail settles it.
     local s = trip.doubt and trip.at == 1 and Lead.Request().start
     if s and trip.off <= Driver.OFF_YARDS and (env.x - s.x) ^ 2 + (env.y - s.y) ^ 2 > ns.Request.HISTORY_YARDS ^ 2 then
         trip.doubt = false
@@ -232,7 +232,7 @@ function TICK.walking(env)
     if snap.dest.source == "guide" then M.Docks(env) end
     Figures(env)
 end
--- A transfer changes the live vessel clocks, while a walking trip still owns its original request.
+-- A change of layer can void a zeppelin's known times after the plan, so check the legs ahead.
 function M.Ahead(trip, now)
     local vessels = Ledger.Knowledge().vessels
     if trip.airClocks == vessels then return end
@@ -253,7 +253,8 @@ function M.Ahead(trip, now)
         end
     end
 end
--- A new prediction uses the dock's next sailing. Equivalent observations a lap apart keep a held one.
+-- Two phases a whole lap apart mean the same timetable and keep the departure being counted down. A
+-- different one starts from the next sailing.
 function M.Pier(env)
     local leg, now, Clock = snap.leg, env.now, ns.Clock
     local v, c, was = leg.vessel, leg.call, leg.tt
@@ -295,14 +296,12 @@ function TICK.waiting(env)
     end
     gone = Side.Gone(env, gone)
     if Lead.openFlights then
-        if gone > Driver.DECLINE_YARDS then return Driver.Resumed() end
+        if gone > Driver.DECLINE_YARDS then return Driver.Back() end
         return Figures(env)
     end
-    -- Standing at the leg's far end, however the player got there, is having taken it (a lift, a portal).
+    -- However the player got there, the ride is taken: a lift or portal may give no other sign.
     if gone > ns.Trip.PASS and Lead.Near(env, leg.to, Driver.RIDE_REACH) then return Lead.Next(env) end
     if gone > Driver.DECLINE_YARDS then
-        -- struck once: the kind declined, the ticks before the new plan lands find the leg unwanted
-        if leg.ref < 0 and not Driver.Unwanted(leg) then Ledger.Strike(Lead.Request().know.portals[-leg.ref].key) end
         return Driver.Without(env, kind, 0)
     elseif leg.vessel > 0 then
         local period = Lead.Request().know.vessels[leg.vessel].period
@@ -325,6 +324,13 @@ function TICK.waiting(env)
     end
     if snap.state == "waiting" then Figures(env) end
 end
+-- How long the ride at hand may read as not arrived. A cast lands at once, but a mage's portal waits for
+-- the player to go through. A tram or portal may still be under way.
+local function Patience(env, leg)
+    if not CASTS[leg.kind] then return Driver.RIDE_LOST end
+    local portal = ns.Net.Spell(ns.Net.SpellByID(leg.ref)).dest == 3
+    return portal and Lead.Near(env, leg.from, Driver.RIDE_REACH) and OPEN or LANDED
+end
 function TICK.riding(env)
     local trip, leg, kind = snap.trip, snap.leg, snap.leg.kind
     if kind == "flight" then
@@ -337,17 +343,14 @@ function TICK.riding(env)
     elseif THROUGH[kind] and not Driver.loading and env.ok and not ns.Senses.carried
         and (env.still >= 0.5 or kind ~= "tram" and Settled(env)) then
         if Lead.Near(env, leg.to, Driver.RIDE_REACH) then return Lead.Next(env) end
-        -- The ride did not end where the plan said (5.5.4): the Ledger has seen where; plan from there. A cast
-        -- has landed a moment after it or after its loading screen; a tram or portal may still be on its way.
-        local lost = env.now - Driver.rideT >= (CASTS[kind] and LANDED or Driver.RIDE_LOST)
-        if lost and ns.Ground.Has(env.landmass) then return Driver.Relocate(env) end
+        if env.now - Driver.rideT >= Patience(env, leg) and ns.Ground.Has(env.landmass) then return Driver.Relocate(env) end
     elseif Driver.ashore.leg == leg and env.ok and not ns.Senses.carried then
-        -- Set down at another call: walked away from it, or left behind for a whole period of the vessel.
+        -- Set down at another stop: plan again once they walk off or a whole lap has passed.
         local a, period = Driver.ashore, Lead.Request().know.vessels[leg.vessel].period
         if not Lead.Near(env, a, Driver.RIDE_REACH) or env.now - a.at > period then return Driver.Relocate(env) end
     end
     if floor(env.now) ~= second then
-        -- A ride that runs over its time ends no earlier than now: the legs after it move with it.
+        -- `Trip.Retime` would start a tram or portal ride again, so the times are moved here.
         local late = env.now - leg.arrive
         for i = trip.at, late > 0 and trip.n or 0 do
             local l = trip.legs[i]
@@ -373,7 +376,7 @@ end
 function M.Rows(env)
     local state = snap.state
     if snap.flyKind == "tram" and not (env.ok and env.landmass == ns.Net.TramMap) then M.Fly(env, true) end
-    -- landed untold, in every state but a flight leg's ride, whose own backstop is TICK.riding's
+    -- A landing can come without its event. On the trip's own flight `TICK.riding` looks for it.
     if snap.flyKind == "flight" and state ~= "riding" and env.ok and not env.taxi and env.still >= 0.5 then M.Fly(env, true) end
     if snap.flyTo and flyAt then snap.flyLeft = max(0, flyAt - env.now); Lead.Mark("tick") end
     if state ~= "walking" then offT = false end
@@ -397,8 +400,7 @@ function M.Rows(env)
     TICK[state](env)
 end
 
--- 5.5.3: one read, then the Ledger and Senses, then the rows. The slow tick stands back in a second in
--- which a fast one acted.
+-- One position read serves the whole tick. The slow ticker skips a second the fast one ran in.
 local function Run(isFast)
     if isFast then
         fastRan = true
@@ -426,7 +428,8 @@ local function Run(isFast)
     ns.Request.share = false
     Lead.Flush()
 end
--- A tick that raises leaves no fact taken for the tick's and no look bounded by its share.
+-- Both are cleared even after an error, or later facts would pass for the tick's own and later
+-- looks would find their share spent.
 function M.Run(isFast)
     local ok, err = pcall(Run, isFast)
     M.running, ns.Request.share = false, false

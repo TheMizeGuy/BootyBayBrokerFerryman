@@ -1,10 +1,7 @@
 local ADDON, ns = ...
 
--- Marks (INTERFACES 5.6, 6.13, decision 136) on the world map: a small treasure pin at each mark of the map shown,
--- under the client's own pins and the trip's and the side trail's drawings, taking no click; hovering one names its
--- set. A pin hangs by its centre from a holder on the canvas and lives in one frame counter-scaled as a whole, so a
--- zoom costs one call, which MapTrail's provider makes while MapTrail draws. It does not subscribe: MapTrail hands it
--- every publish, and it hands each to MiniMarks, first.
+-- Another addon's marks on the world map: treasure pins under the client's own and the trip's
+-- lines, in one counter-scaled frame, so a zoom costs one call. MapTrail hands this every publish.
 local M = {}
 ns.MapMarks = M
 
@@ -28,8 +25,8 @@ local function Enter(pin)
 end
 local function Leave() GameTooltip:Hide() end
 
--- A holder, a 1 x 1 texture of the canvas's frame where the mark is, and a pin of the scaled frame centred on it,
--- its mouse set once: clicks pass to the map, the cursor shows its tooltip.
+-- A 1 x 1 holder on the canvas stands at the mark. The pin is centred on it but lives in the scaled
+-- frame, so a zoom moves it without resizing it.
 local function New(k)
     local h = frame:CreateTexture(nil, "BACKGROUND")
     h:SetSize(1, 1)
@@ -48,14 +45,12 @@ local function New(k)
     holders[k], pins[k], hx[k], hy[k], made = h, pin, false, false, k
 end
 
--- Pins 1 to k shown, the rest hidden.
 local function Lay(k)
     for i = used + 1, k do pins[i]:Show() end
     for i = k + 1, used do pins[i]:Hide() end
     used, M.pins = k, k
 end
 
--- The scaled frame at the canvas scale s; 1 when it called the client.
 function M.Scale(s)
     if not frame or not s or s <= 0 or s == scale then return 0 end
     scale = s
@@ -63,11 +58,9 @@ function M.Scale(s)
     return 1
 end
 
--- Every mark of the sets on the map shown, PINS at most; a holder whose mark has not moved is not set again. A map
--- with no set computes nothing.
 local function Draw()
     curMap, drawnRev, dirty, stitched = WorldMapFrame:GetMapID(), Marks.rev, false, ns.Others.Stitched()
-    -- read at each drawing: another addon may insert levels of its own under that one after the frame was made
+    -- Read at each drawing: another addon may insert frame levels below the dig sites' later.
     ns.MapLoop.Level(frame)
     scaled:SetFrameLevel(frame:GetFrameLevel() - 1)
     local list = stitched and Marks.Land((ns.Env.MapRect(curMap))) or not stitched and Marks.OnMap(curMap)
@@ -104,7 +97,7 @@ local function Clear()
     drawnRev, curMap = false, 0
 end
 
--- The drawing is of another map or canvas size, or of a change while the map was hidden.
+-- Whether the drawing is out of date.
 local function Moved()
     local canvas = WorldMapFrame:GetCanvas()
     return dirty or curMap ~= WorldMapFrame:GetMapID() or cw ~= canvas:GetWidth() or ch ~= canvas:GetHeight()
@@ -116,8 +109,7 @@ end
 local function Resized()
     if wanted and curMap == WorldMapFrame:GetMapID() then Refresh() end
 end
--- A zoom, the reset of a map reopened included: the scaled frame takes the new scale in that frame, from MapTrail's
--- provider while MapTrail draws, whose calls a frame count it.
+-- While MapTrail draws, its zoom callback scales these pins, within the calls it allows a frame.
 local function OnScale(self)
     if not wanted or used == 0 then return end
     local trail = ns.MapTrail
@@ -129,8 +121,8 @@ local function Create()
     local canvas = WorldMapFrame:GetCanvas()
     frame = CreateFrame("Frame", "FerrymanMapMarks", canvas)
     frame:SetAllPoints(canvas)
-    -- A pin at the lowest level of a pin of the client's (Blizzard_WorldMap's order), so every one of them draws over a
-    -- mark: a frame is made one level over its parent, so the scaled frame sits one under it.
+    -- The dig sites' level is the lowest of the client's pins, so all of them draw over a mark. A
+    -- new frame stands one level over its parent, so the pins' parent goes one under.
     local level = WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel("PIN_FRAME_LEVEL_DIG_SITE")
     frame:SetFrameLevel(level)
     scaled = CreateFrame("Frame", nil, frame)
@@ -142,13 +134,11 @@ local function Create()
     WorldMapFrame:AddDataProvider(provider)
 end
 
--- The stitched map said its view came or went (Others): drawn again once, now or when the map shows.
 function M.Redraw()
     if not (frame and wanted) then return end
     if WorldMapFrame:IsShown() then Draw() else dirty = true end
 end
 
--- Called by MapTrail.OnChange with every publish.
 function M.OnChange(snap, what)
     -- The minimap's marks first; a fault there never keeps the world map's from drawing.
     local ok, err = pcall(ns.MiniMarks.OnChange, snap, what)

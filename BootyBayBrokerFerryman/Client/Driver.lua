@@ -1,8 +1,8 @@
 local ADDON, ns = ...
 
--- The state machine of DESIGN section 6, as INTERFACES 5.5.4 tabulates it: what a destination and each
--- emission of the plan job does in each state. The rows of Senses' facts are in Facts, the tick's in Tick, the
--- procedures in Lead, the request in Request, the game's map pin in Pin.
+-- The trip's state machine: what a new destination and each result of the plan job do in each
+-- state. `Facts` says the same for the client's events and `Tick` for a look at the player; `Lead`
+-- has the steps they share.
 local M = {}
 ns.Driver = M
 
@@ -17,8 +17,8 @@ local planAt, planned, fromFirst, shown = -huge, false, false, false    -- of th
 -- its first trip, and the trip of it that is on screen
 local PLAN_KEYS, SLIDERS = { caution = true, hearth = true, spells = true, splitFlights = true }, { hearthMinSave = true, splitMinSave = true }
 local autoKind, autoTrip = false, false     -- the kind the tick declined last, and the trip's id it declined it on
--- Ferryman's own trips: the player's, the run to the body and RestedXP's, followed. With the planner off none is set.
-local SELF = { hand = true, pin = true, restore = true, corpse = true, guide = true }
+-- The sources of Ferryman's own trips. With the planner off only another addon's is taken.
+local SELF = { hand = true, pin = true, corpse = true, guide = true }
 M.ready = false         -- the login work is done
 M.due = false           -- a replan waits for the running job to end and for REPLAN_GAP (5.5.2)
 M.stale = false         -- the next proven plan replaces the trip on screen even when it is no better
@@ -29,11 +29,8 @@ M.rideT = 0             -- when the present ride began, or its last loading scre
 M.retry = { landmass = false, x = 0, y = 0, at = 0 }    -- where and when the position was last tried
 M.ashore = { leg = false, landmass = 0, x = 0, y = 0, at = 0 }    -- the ride's vessel set down at another call
 
--- LOCATE, PLAN, REPLAN (5.5.2)
 local OnPlan
--- What a reload gives back: a detour to a flight master saves the destination it resumes; the run to the body,
--- what that saves of the one it set aside; a trip that failed, nothing (FAIL clears it and keeps the destination
--- for a new try in this session only).
+-- Saves what a reload gives back: for a detour or the run to the body, the trip they set aside.
 local function Save(d) if d and d.kind == "corpse" then d = d.resume end Ledger.SaveTrip(d and (d.resume or d) or nil) end
 function M.Suspend(env, reason)
     local r = M.retry
@@ -47,8 +44,8 @@ function M.Dead()
     Lead.Drop()
     Lead.State("dead")
 end
--- LOCATE when the ground there is still being read (16.7): a plan job makes the looks with its pause, and LOCATE
--- goes on with its answers (never asking again, whatever the cache holds by then).
+-- For ground that is not decoded yet: a job looks at the start and the goal, and `Locate` goes on
+-- with its answers. Looking again could find the cache changed and start the job again without end.
 local function Read(job, pause, emit) emit("read", Request.Read(job.env, job.dest, pause)) end
 local read
 local function OnRead(what, value)
@@ -89,16 +86,17 @@ function M.Locate(env, got)
     end
     Lead.Mark("notice")
 end
--- "Drop trip, LOCATE" and "restart PLAN": nothing of the old plan stays.
+-- Unlike `Replan`, this takes the old trip off the screen at once.
 function M.Relocate(env)
     if snap.trip then Lead.Mark("state") end
     Lead.Cancel()
     Lead.Drop()
     M.Locate(env)
 end
--- broken: the trip on screen is impossible, the arrow rests. stale: a later leg is no longer wanted, or "off" the
--- way (a plan that finds none then leaves the trip); the walk at hand leads, and the next plan replaces the trip,
--- better or not. now: the player asked, so neither a running plan nor the gap holds it back.
+-- - `broken`: the trip on screen is impossible, and the arrow rests.
+-- - `stale`: the next plan replaces the trip even when it is no faster. "off", off the way, also
+--   keeps the trip when that plan finds no way.
+-- - `now`: the player asked, so it does not wait for a running plan or for `REPLAN_GAP`.
 function M.Replan(env, broken, stale, now)
     M.stale = M.stale == true or stale == true or stale or M.stale or false
     if broken and not snap.broken then
@@ -111,7 +109,8 @@ function M.Replan(env, broken, stale, now)
         M.Locate(env)
     end
 end
--- A leg the player declined, or one of a kind the options have just switched off.
+-- In `snap.declined`, `ref` 0 stands for every leg of that kind. The list is the destination's own, so
+-- one that is set aside comes back with what the player refused.
 local function Unwanted(leg)
     local options = snap.options
     for i = 1, snap.nDeclined do
@@ -121,8 +120,8 @@ local function Unwanted(leg)
     return (leg.kind == "hearth" and not options.hearth) or (leg.kind == "spell" and not options.spells)
 end
 M.Unwanted = Unwanted
--- The row "option of the plan changed; Decline; Restore; rows surveyed". now: the player's own change, which
--- may make the trip slower, so the next plan replaces it, and at once.
+-- An option of the plan, a declined leg or a survey changed. With `now` it was the player: the new
+-- plan may be slower, but it replaces the trip anyway, and at once.
 local function PlanChanged(env, now)
     local state, trip, stale = snap.state, snap.trip, now or false
     if state == "failed" then Save(snap.dest) end
@@ -130,12 +129,11 @@ local function PlanChanged(env, now)
     if not trip or state == "dead" then return end
     for i = trip.at + 1, trip.n do stale = stale or Unwanted(trip.legs[i]) end
     if state == "walking" or state == "waiting" then return M.Replan(env, Unwanted(snap.leg), stale, now) end
-    -- Riding or suspended: planned once the trip leads again; a stone that may no longer be used breaks it.
+    -- Riding or suspended: the plan waits until the trip leads again.
     M.stale, M.due = M.stale or stale, true
     if state == "suspended" and Unwanted(snap.leg) then snap.broken = true end
 end
 M.PlanChanged = PlanChanged
--- RESUME: back onto the trip when the player still stands on it, else a new plan from here.
 function M.Resume(env)
     local trip, leg = snap.trip, snap.leg
     if trip and not snap.broken and env.landmass == leg.from.landmass then
@@ -156,15 +154,14 @@ local function Find(kind, ref)
     end
 end
 local function Unlist(i)
-    local list = snap.declined
-    list[i], list[snap.nDeclined] = list[snap.nDeclined], list[i]
-    snap.nDeclined = snap.nDeclined - 1
+    local list, n = snap.declined, snap.nDeclined
+    list[i] = list[n]
+    list[n], snap.nDeclined = nil, n - 1
     Lead.Mark("notice")
 end
 
--- The plan job's rows
--- The swap of 5.5.4: the proven trip of a job takes over from its first trip where the player is, when the
--- two agree up to the leg at hand. Returns that leg's number, or false.
+-- A plan job sends a first trip, then the proven one. The proven one takes over at the leg at hand
+-- when the two agree up to it: this returns that leg's number, else false.
 local function Prefix(old, new)
     for i = 1, old.at do
         local a, b = old.legs[i], new.legs[i]
@@ -217,7 +214,8 @@ OnPlan = function(what, value)
         local i = old and autoTrip == old.id and Find(autoKind, 0)
         autoTrip = false
         if i and state == "waiting" then
-            -- The ride walked away from was the only way: it is taken back, and the new trip leads to it.
+            -- Walking away had declined the only way there. It is allowed again, and the new trip
+            -- leads back to it.
             Unlist(i)
             M.Relocate(env)
         elseif state == "planning" or ((snap.broken or M.stale == true or old == fromFirst) and state ~= "riding") then
@@ -244,15 +242,15 @@ local function OnSurvey(what, job)
     Lead.Flush()    -- the plan it starts cancels the survey, whose end would have published
 end
 
--- What the player and the UI ask (5.5.1)
+-- What the player and the UI ask for.
 function M.Subscribe(fn) Lead.Subscribe(fn) end
 function M.Snapshot() return snap end
--- A title of at most 60 characters, never cut inside one (UTF-8).
+-- Matches the first 60 characters of a UTF-8 text, so that a title is never cut inside one.
 local SIXTY = "^[\128-\191]*" .. ("[^\128-\191][\128-\191]*"):rep(60)
 function M.Title(text) return #text > 60 and text:match(SIXTY) or text end
--- A destination that cannot be reached is refused rather than replace one that can (FAIL shows it otherwise,
--- and for a pin trip whose pin the player moved).
-local function Set(kind, ref, uiMap, mx, my, title, source, at, resume)
+-- A destination that cannot be reached is refused while a trip stands, which is kept. A pin that
+-- the player moved replaces its trip even then, and the steps show why it failed.
+local function Set(kind, ref, uiMap, mx, my, title, source, at, resume, declined)
     if not M.ready then return false, "E_NOPLACE" end
     if SELF[source or "hand"] and not snap.options.planner then return false end
     local m, x, y
@@ -261,11 +259,9 @@ local function Set(kind, ref, uiMap, mx, my, title, source, at, resume)
     local old = snap.dest
     if type(title) ~= "string" or title == "" then title = Env.MapName(uiMap) or "?" end
     local dest = { kind = kind, uiMap = uiMap, mx = mx, my = my, landmass = m, x = x, y = y, ref = ref,
-        title = M.Title(title), source = source or "hand", at = at or Env.Now(), resume = false,
-        who = kind == "party" and Env.Party(ref) or false }
-    if kind == "stop" or kind == "corpse" then     -- what a detour resumes; what the run to the body set aside
-        dest.resume = old and (old.kind == kind and old.resume or old.kind ~= "corpse" and old) or resume or false
-    end
+        title = M.Title(title), source = source or "hand", at = at or Env.Now(), resume = resume or false,
+        declined = declined or {}, who = kind == "party" and Env.Party(ref) or false }
+    if kind == "corpse" and old then dest.resume = old.kind == kind and old.resume or old.kind ~= kind and old end     -- set aside by the run
     if old and snap.state ~= "failed" and not (kind == "pin" and old.kind == "pin") then
         local goal, why = Request.Goal(dest)
         if not goal and why ~= "busy" then
@@ -278,20 +274,22 @@ local function Set(kind, ref, uiMap, mx, my, title, source, at, resume)
     Lead.Cancel()
     Lead.Drop()
     Pin.End()
-    snap.dest, snap.nDeclined, snap.estimate, Lead.landed = dest, 0, false, false
+    snap.dest, snap.declined, snap.nDeclined, snap.estimate, Lead.landed = dest, dest.declined, #dest.declined, false, false
     Save(dest)
     Lead.Mark("state")
     M.Locate(Env.Read())
     Lead.Flush()
     return true
 end
-M.Go = Set     -- arguments 8 and 9 are for Facts' restoring only: when it was first given, what it resumes
+-- Facts' restoring gives argument 8, when it was first given; a detour 9, what it resumes; the restoring
+-- and `Resumed` 10, what the player refused on it.
+M.Go = Set
 M.Side, M.SideStop, M.Loop, M.LoopStop = ns.Side.Set, ns.Side.Clear, ns.Side.Loop, ns.Side.LoopStop  -- 5.5.15, 5.5.16
 M.Arrow, M.ArrowStop = ns.Side.Arrow, ns.Side.ArrowStop     -- 5.5.17
 function M.Stop(source)
     local dest, d = snap.dest, snap.dest
-    -- the calling addon's trip a detour or the run to the body set aside, at any depth: taken out, what stood behind it
-    -- kept; the trip at hand goes on, and nothing of the stopped one comes back
+    -- The caller's trip may wait behind a detour or the run to the body, at any depth. It is taken
+    -- out of that chain, and the trip at hand goes on.
     while dest and source and source ~= "hand" and dest.source ~= source and d.resume do
         if d.resume.source == source then d.resume = d.resume.resume or false; Save(dest); return true end
         d = d.resume
@@ -303,7 +301,7 @@ function M.Stop(source)
     Lead.Flush()
     return true
 end
--- A slider sends every value of a drag: a minimum is planned once, for the value it ends on.
+-- A slider sends every value of a drag, so its change is planned at most once every 0.3 seconds.
 local sliding = false
 local function Slid()
     sliding = false
@@ -318,8 +316,8 @@ function M.SetOption(key, value)
     if PLAN_KEYS[key] then PlanChanged(Env.Read(), true) end
     if key == "drivePin" and not value and Pin.driving then Pin.End() end
     if key == "corpseRun" and value then M.Corpse(Env.Read()) elseif key == "corpseRun" and Lead.Corpse() then M.Back() end
-    -- The planner off ends a trip of Ferryman's own and gives back what it set aside where that is another addon's
-    -- (Set refuses an own one), the option published first; on, a ghost is led to the body again.
+    -- Switched off: a trip of Ferryman's own ends. `Back` then gives back only another addon's
+    -- trip, because `Set` refuses the others.
     if key == "planner" and value then M.Corpse(Env.Read()) elseif key == "planner" and snap.dest and SELF[snap.dest.source] then Lead.Flush(); M.Back() end
     if key == "drivePin" and value and snap.trip then
         Pin.Adopt(snap.dest)
@@ -331,8 +329,7 @@ end
 function M.Without(env, kind, ref, now)
     if not snap.dest or Find(kind, ref or 0) then return end
     local n = snap.nDeclined + 1
-    local d = snap.declined[n] or {}
-    snap.declined[n], snap.nDeclined, d.kind, d.ref = d, n, kind, ref or 0
+    snap.declined[n], snap.nDeclined = { kind = kind, ref = ref or 0 }, n
     autoKind, autoTrip = kind, not now and snap.trip and snap.trip.id
     Lead.Mark("notice")
     PlanChanged(env, now)
@@ -348,8 +345,8 @@ function M.Restore(kind, ref)
     PlanChanged(Env.Read(), true)
     Lead.Flush()
 end
--- On to the destination a detour resumes; when it is gone (a pin taken away), the trip ends. The player's own
--- pin is put back before it is read; a member is found by name, else is where last seen (ref 0), as the tick does.
+-- `Pin.End` puts the player's own pin back, which a pin trip then reads. A party member is found by
+-- name, because the group may have changed; `ref` 0 leads to where they were last seen.
 function M.Resumed()
     local r = snap.dest.resume
     Pin.End()
@@ -357,9 +354,10 @@ function M.Resumed()
         r.ref = 4
         while r.ref > 0 and Env.Party(r.ref) ~= r.who do r.ref = r.ref - 1 end
     end
-    if not Set(r.kind, r.ref, r.uiMap, r.mx, r.my, r.title, r.source, nil, r.resume) then Lead.Clear(false) end
+    if not Set(r.kind, r.ref, r.uiMap, r.mx, r.my, r.title, r.source, nil, r.resume, r.declined) then Lead.Clear(false) end
 end
--- The run back to the body (5.5.14): a ghost is led there by itself, and what led before waits until alive (Back).
+-- The run back to the body. A ghost is led there without asking, and the trip before it waits for
+-- `Back`.
 M.diedIn = 0    -- the instance map the player died in, else 0; false: the player ended the run, until the next death
 function M.Died(map) M.diedIn = map; Ledger.DiedIn(map ~= 0 and map) end     -- saved: a reload as a ghost keeps it (C14)
 function M.Ended() M.Died(false) M.Dead() end     -- at the entrance's place: past it nothing leads, a reload too
@@ -374,7 +372,7 @@ function M.Act(action)
     if action == "pin" then
         return Set("pin", 0, nil, nil, nil, nil, "pin")
     elseif action == "goFirst" and r and r.stop > 0 then
-        return Set("stop", r.stop, nil, nil, nil, Env.PlaceName({ kind = "stop", anchor = r.stop }), "hand")
+        return Set("stop", r.stop, nil, nil, nil, Env.PlaceName({ kind = "stop", anchor = r.stop }), "hand", nil, snap.dest)
     elseif action == "stop" then
         return M.Stop("hand")
     end
@@ -385,8 +383,8 @@ function M.Entrances(out)
     Lead.Chores(env)
     return n
 end
--- The walking data where the player stands when the loading screen did not load it (Senses), loaded in a frame
--- that is long already (the world map opening, the "Where to?" menu being built), never in combat.
+-- Loads the walking data here when no loading screen has. That stalls the frame, so call it only
+-- where one is long anyway, as when the world map or the "Where to?" menu opens.
 function M.Prepare()
     local m = M.ready and not (Env.now.combat or Lead.snap.combat) and Env.Position()
     if m then Env.LoadGround(m) end
@@ -398,7 +396,7 @@ end
 function M.Login(env)
     local Net, ok, err = ns.Net, ns.Net.Load(ns.Network, ns.NetworkShapes, ns.Measured)
     if not ok then return geterrorhandler()(err) end
-    local done, attached, why = pcall(ns.Ground.Attach, ns.WalkData, Net.A, Net.build, Net.UseDrops())
+    local done, attached, why = pcall(ns.Ground.Attach, ns.WalkData, Net.A, Net.build)
     if not done or why then geterrorhandler()(done and why or attached) end
     local guid, realm, faction = Env.Character()
     Ledger.Login(guid, realm, faction, Env.Build())
@@ -412,13 +410,12 @@ function M.Login(env)
     Lead.Mark("option")
 end
 
--- A fact's row (Facts) in the present state.
 function M.Row(fact, env, a, b)
     local row = ns.Facts[fact]
     local fn = row and row[snap.state]
     if fn then fn(env, a, b) end
 end
--- The sink given to Senses. Every fact goes to the Ledger first, with the position read at that moment.
+-- `Ledger` takes each fact first, so that the rows below plan with what it has just learned.
 function M.Fact(fact, a, b)
     local inTick, state, trip = ns.Tick.running, snap.state, snap.trip
     local env = inTick and Env.now or Env.Read()
@@ -431,7 +428,8 @@ function M.Fact(fact, a, b)
     M.Row(fact, env, a, b)
     if fact == "tookOff" or fact == "carried" then ns.Tick.Fly(env, false, fact == "carried" and a, b) end
     if inTick then return end
-    -- a jump this read took from the tick, where the row left the state as it was
+    -- This read has used up a jump that the next tick would have seen. The tick's rows run now,
+    -- unless the fact's own row has already changed the trip.
     if env.jump and snap.state == state and snap.trip == trip and fact ~= "zone" and fact ~= "moved" then ns.Tick.Rows(env) end
     if env.moved > 0.5 and not env.taxi then Lead.Fast(true) end
     M.was.ok, M.was.landmass, M.was.x, M.was.y = env.ok, env.landmass, env.x, env.y

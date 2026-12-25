@@ -1,9 +1,7 @@
 local ADDON, ns = ...
 
--- Marks (INTERFACES 5.6, 6.14, decision 136) on the minimap: the world map's treasure look, smaller, at each mark
--- within the minimap's view while the player's map holds a set, following the player as MiniSide's dots do. They are
--- laid from each set's cells, again once the player has walked MARGIN / 2 of the view radius, so a frame costs only
--- the marks near the player. It does not subscribe: MapMarks hands it every publish, first.
+-- Another addon's marks on the minimap, while the player's map holds a set. Laid from the cells
+-- near the player, and only once half the margin is walked. MapMarks hands this every publish.
 local M = {}
 ns.MiniMarks = M
 
@@ -17,7 +15,8 @@ local Marks, Env = ns.Marks, ns.Env
 local frame, canvas, mask
 local tex, tx, ty, made, used = {}, {}, {}, 0, 0
 local shown = false
--- The view the marks are laid for; UI units a yard; the world point the canvas' centre stands for, on landmass land.
+-- The view the marks are laid for: turning, radius in yards, width, square (or an addon's mask); UI
+-- units a yard; the world point at the canvas' centre and its landmass.
 local vRot, vR, vW, vSq, scale, ox, oy, land = false, 0, 0, false, 1, 0, 0, false
 -- The facing the marks are set for, as its cosine and sine times the scale; where and for which rev they were laid.
 local lastX, lastY, lastF, cosF, sinF, laidX, laidY, laidRev, again = 0, 0, 0, 1, 0, 0, 0, false, 0
@@ -32,7 +31,7 @@ local function Hide()
     frame:Hide()
 end
 
--- A mark's place on the canvas for world point (x, y), turned with the minimap.
+-- World x grows north, y west.
 local function Put(k, x, y)
     local e, north = oy - y, x - ox
     tex[k]:SetPoint("CENTER", canvas, "CENTER", e * cosF + north * sinF, north * cosF - e * sinF)
@@ -59,12 +58,11 @@ local function New(k)
     tex[k], tx[k], ty[k], made = t, false, false, k
 end
 
--- The marks within reach of (x, y) on landmass lm: the cells within reach of each set whose box is, MARKS at most.
--- A texture that shows the same mark again is not set again; textures not laid are hidden.
+-- The cells are sorted by key: a binary search finds the first in reach, so no far one is read.
 local function Lay(lm, x, y)
     local list, reach, k, cell = Marks.Land(lm), vR * (1 + M.MARGIN) * (vSq and 1.4143 or 1), 0, Marks.CELL
     local r2, j0, j1 = reach * reach, floor((y - reach) / cell), floor((y + reach) / cell)
-    -- the cells within reach are the keys from lo to hi whose column is from j0 to j1 (Marks.Cell)
+    -- The column is taken out of a key below as `Marks.Cell` packs it in: the two must agree.
     local lo, hi = Marks.Cell(floor((x - reach) / cell), j0), Marks.Cell(floor((x + reach) / cell), j1)
     for i = 1, list and list.n or 0 do
         if k == M.MARKS then break end
@@ -108,8 +106,7 @@ local function View(lm, x, y, rot, r, w, sq)
     for k = 1, made do tx[k] = false end
 end
 
--- The view read again; the marks laid again when it, the sets or the landmass changed, or the player has walked
--- MARGIN / 2 of the radius; then placed. A radius or width the client hides hides the marks.
+-- The client may keep the radius or the width secret: then the marks are hidden.
 local function Relay(lm, x, y)
     local rot, r, w, sq = Env.MinimapRotates(), Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
     if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
@@ -124,7 +121,6 @@ local function Relay(lm, x, y)
     Place(x, y, f)
 end
 
--- Every frame while shown: the marks follow the player; laid again only past MARGIN / 2 of the radius.
 local function OnUpdate()
     local lm, x, y = Env.Position()
     if not lm then return end
@@ -134,14 +130,13 @@ local function OnUpdate()
     Place(x, y, f)
 end
 
--- Whether the player's map holds a set, asked again only when that map or the sets changed.
 local function Here()
     local uiMap, rev = Env.now.uiMap, Marks.rev
     if uiMap ~= gateMap or rev ~= gateRev then gateMap, gateRev, gate = uiMap, rev, Marks.Here(uiMap) end
     return gate
 end
 
--- One level under the trip's beads: the canvas keeps its frame's level, which MiniTrail's frame has.
+-- At its frame's level, not one above it, so that the marks lie under the trip's beads.
 local function Create()
     frame = CreateFrame("Frame", "FerrymanMiniMarks", Minimap)
     frame:SetAllPoints(Minimap)
@@ -154,8 +149,6 @@ local function Create()
     frame:Hide()
 end
 
--- Called by MapMarks.OnChange with every publish, first: shown while a set is applied, the option is on and the
--- player's map holds a set; otherwise hidden, with no per-frame script.
 function M.OnChange(s)
     if not frame then
         if not (Marks.held > 0 and s.options.marks) then return end

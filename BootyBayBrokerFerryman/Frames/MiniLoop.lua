@@ -1,8 +1,7 @@
 local ADDON, ns = ...
 
--- The loop (INTERFACES 5.5.16, 6.12) on the minimap: the part of its own line in view, as dots of the side trail's
--- look, fixed on the ground and even round the whole closed way. It does not subscribe: MapTrail hands it every
--- publish. What the dots are found by is made when a loop is taken; a frame then examines STEP of it at most.
+-- The loop (a closed way another addon handed over) on the minimap, as dots fixed on the ground. A
+-- frame examines at most `STEP` of it. MapTrail hands this every publish.
 local M = {}
 ns.MiniLoop = M
 
@@ -17,24 +16,23 @@ local floor, ceil, sqrt, max, min, huge = math.floor, math.ceil, math.sqrt, math
 
 local frame, canvas, mask, Nearest, Skin, Look      -- Look: MiniSide, whose dot, pitch and margins these are
 local dots, slotX, slotY, slotOn = {}, {}, {}, {}
--- The dots laid, by their number round the loop, ascending, each with its texture: the last pass's list, and the one
--- the pass at hand writes. The textures that passed dots gave up, still shown, and the hidden ones.
+-- The dots by their number round the loop, rising, with their textures: `old*` from the last pass,
+-- `new*` from this one. `stale`: given up but still shown; `spare`: hidden.
 local oldN, oldS, nOld, newN, newS, nNew = {}, {}, 0, {}, {}, 0
 local stale, nStale, spare, nSpare = {}, 0, {}, 0
 local shown, snap, mass, heard, told = false, nil, false, false, 0     -- told: the snapshot's rev last heard
--- The view the dots are laid for, read on each publish.
+-- The view the dots are laid for: turning, radius in yards, width, square (or an addon's mask).
 local vRot, vR, vW, vSq = false, 0, 0, false
 -- UI units of one physical pixel and of one pitch; UI units a yard; the world point the canvas' centre stands for.
 local unit, pitchU, scale, ox, oy = 0, 7, 1, 0, 0
 -- The facing the dots are set for as its cosine and sine times the scale; the canvas' offset; seconds stood still.
 local lastX, lastY, lastF, cosF, sinF, canX, canY, still = 0, 0, 0, 1, 0, 0, 0, false
--- The loop prepared (its rev; false: none): the way round to each point and in all, its pieces' length and count,
--- and for each piece the point it begins after and where it begins.
+-- For loop `prep` (its rev): `far`, the way round to each point, and the way cut into `nPieces`
+-- equal pieces, each with the point it begins after and where it begins.
 local prep, far, total, piece, nPieces, pieceI, pieceX, pieceY = false, {}, 0, 0, 0, {}, {}, {}
--- The dots round the loop and the yards from one to the next. The pass at hand: its piece (false: none), its dot
--- (-1: the piece not looked at yet), its stretch and its place in the last pass's list; where the player stood as it
--- began; the reach squared, the reach and a piece, the squared walk that begins the next; whether a dot found no
--- texture, and whether the pass is the one more that such a dot gets.
+-- The pass at hand: its piece (false: none), its dot (-1: the piece is not looked at yet), its
+-- stretch, its place in the last pass's list. `again`: the squared walk that starts the next pass.
+-- `short`: a dot found no texture; `retried`: this is the one more pass it gets.
 local count, pitch = 0, 0
 local pk, pj, pi, pOld, laidX, laidY = false, -1, 1, 1, 0, 0
 local reach2, outer, again, short, retried = 0, 0, 0, false, false
@@ -52,7 +50,7 @@ local function Whole(v)
     return floor(v / unit + 0.5) * unit
 end
 
--- A dot's place on the canvas for world point (x, y), turned as the dots are set; whole pixels on a fixed map.
+-- World x grows north, y west. Whole pixels on a fixed map, so that all dots are drawn alike.
 local function Put(tex, x, y)
     local e, north = oy - y, x - ox
     local sx, sy = e * cosF + north * sinF, north * cosF - e * sinF
@@ -60,7 +58,6 @@ local function Put(tex, x, y)
     tex:SetPoint("CENTER", canvas, "CENTER", sx, sy)
 end
 
--- What the dots are found by, once a loop: the way round to each point, and the loop cut into pieces of one length.
 local function Prepare(loop)
     local x, y, n = loop.x, loop.y, loop.n
     far[1] = 0
@@ -84,7 +81,7 @@ local function Prepare(loop)
     prep = loop.rev
 end
 
--- Every dot laid is of another loop, pitch or view: its texture is the next pass's to take, or to hide.
+-- Gives up every dot: the next pass takes their textures or hides them.
 local function Drop()
     for p = pk and pOld or 1, nOld do
         nStale = nStale + 1
@@ -102,9 +99,8 @@ local function Begin(x, y)
     pk, pj, pOld, nNew, short = 1, -1, 1, 0, false
 end
 
--- Dot j of the pass at (x, y), in reach. A pass meets the dots in the order of the last one's list: the dots of
--- that list before j were not met again and give their textures up; j keeps its own, where it is; a new dot takes
--- a texture given up, else a hidden one, and with neither waits for one more pass.
+-- Both lists rise, so the old dots before `j` were not met again and give up their textures. When
+-- none is free, `j` waits for one more pass.
 local function Dot(j, x, y)
     local p = pOld
     while p <= nOld and oldN[p] < j do
@@ -138,7 +134,7 @@ local function Dot(j, x, y)
     end
 end
 
--- 1 when a dot of the last pass lies inside the view about where it began, as set now; else 0.
+-- 1 when a dot lies in the view, not just its margin: MiniSide then leaves the route to these.
 local function Inside()
     local h2 = vW * vW / 4
     for p = 1, nOld do
@@ -150,7 +146,6 @@ local function Inside()
     return 0
 end
 
--- The pass is over: every texture given up and not taken is hidden, and the list written is the next pass's.
 local function Done()
     for p = pOld, nOld do
         nStale = nStale + 1
@@ -168,10 +163,8 @@ local function Done()
     if retried then Begin(laidX, laidY) end
 end
 
--- A slice of the pass, piece by piece round the loop. A piece that begins farther off than the reach and a piece has
--- no dot in reach, nor has any after it that the way round is too short to bring there. A piece wholly in reach
--- whose dots the last pass laid keeps them as they are. Of any other piece each dot is placed, one the last pass
--- laid where it lies, and in reach is laid.
+-- A piece that begins farther off than the reach plus one piece has no dot in reach, nor have the
+-- next ones until the way could come back into it. One wholly in reach keeps the dots it has.
 local function Pass(steps)
     local loop = snap.loop
     local x, y, n, k, j, i = loop.x, loop.y, loop.n, pk, pj, pi
@@ -211,7 +204,7 @@ local function Pass(steps)
                 steps = steps - 2
                 local a = j * pitch
                 while i < n and far[i + 1] < a and steps > 0 do i, steps = i + 1, steps - 0.25 end
-                -- a stretch crowded with points: this dot is placed in the next slice, from where this one stopped
+                -- Too many points on this stretch for one slice: the next goes on from here.
                 if i < n and far[i + 1] < a then break end
                 local l, b = far[i + 1] - far[i], i < n and i + 1 or 1
                 local t = l > 0 and (a - far[i]) / l or 0
@@ -225,7 +218,7 @@ local function Pass(steps)
     if k > nPieces then Done() end
 end
 
--- The dots of list from a to b, turned about the player: a turning map's, which are not set on whole pixels.
+-- `Put` written out, because a turn runs it for every dot in every frame.
 local function Turn(list, a, b)
     local X, Y, cos, sin, x0, y0, tex, on = slotX, slotY, cosF, sinF, ox, oy, dots, canvas
     for q = a, b do
@@ -235,8 +228,8 @@ local function Turn(list, a, b)
     end
 end
 
--- The canvas carries every dot, so a step moves one frame; only a turn of a turning map sets each dot again: those
--- of the last pass, and in the middle of a pass those it has laid and those given up and still shown.
+-- The canvas carries the dots, so a step moves one frame. Only a turn sets each again, those given
+-- up but still shown included.
 local function Place(x, y, f)
     if f ~= lastF then
         cosF, sinF = math.cos(f) * scale, math.sin(f) * scale
@@ -252,7 +245,6 @@ local function Place(x, y, f)
     canvas:SetPoint("CENTER", frame, "CENTER", canX, canY)
 end
 
--- The art for a screen on which one physical pixel is u UI units: the side trail's dot and pitch.
 local function Art(u)
     unit = u
     local d = Nearest(Look.DOT_SIZES, Look.DOT / u)
@@ -284,8 +276,7 @@ local function Create()
     frame:Hide()
 end
 
--- A new view: the canvas starts anew at the player, and every dot is laid again at the view's pitch, the least that
--- sets a whole number of dots evenly round the loop, turned for facing f (0 on a fixed map) as it is laid.
+-- The pitch is widened to a whole number of dots round the loop.
 local function View(x, y, rot, r, w, sq, f)
     vRot, vR, vW, vSq = rot, r, w, sq
     scale, ox, oy = w / 2 / r, x, y
@@ -303,7 +294,7 @@ end
 local function OnUpdate(_, elapsed)
     local lm, x, y = ns.Env.Position()
     local loop = snap.loop
-    -- With no position, on another landmass, or between a change of the loop and its publish: nothing until that.
+    -- The loop's record changes in place before its publish arrives: until then nothing is set.
     if lm ~= mass or not loop or loop.rev ~= prep then return end
     local f = vRot and ns.Env.Facing() or lastF
     if x ~= lastX or y ~= lastY or f ~= lastF then
@@ -319,15 +310,15 @@ local function OnUpdate(_, elapsed)
             end
         end
     end
-    -- The frames in which a tick's publish is on its way here carry the tick's work: the pass waits for them, where
-    -- frames are short enough that it does not wait for every one.
+    -- While a tick's publish is on its way here its frames carry the tick's work, so a pass waits.
+    -- At a low frame rate that can be every frame, so a long frame does not wait.
     if snap.rev ~= told and elapsed < M.BUSY then return end
     if pk then return Pass(M.STEP) end
     local dx, dy = x - laidX, y - laidY
     if dx * dx + dy * dy <= again then return end
     dx, dy = x - ox, y - oy
     if dx * dx + dy * dy > Look.ROAM * Look.ROAM * vR * vR then
-        -- the canvas has wandered far from where it started: anew at the player, every dot at once
+        -- Far from where the canvas started: start again at the player.
         View(x, y, vRot, vR, vW, vSq, f)
         Begin(x, y)
         Pass(huge)
@@ -338,8 +329,6 @@ local function OnUpdate(_, elapsed)
     Pass(M.STEP)
 end
 
--- Shows the loop for the snapshot as it stands, or hides it. A new loop, view or pixel, and the frame shown again,
--- lay every dot at once; the per-frame script lays them as the player walks.
 local function Update()
     local loop = snap.loop
     if not (loop and snap.options.miniTrail) then return Hide() end
@@ -348,7 +337,7 @@ local function Update()
     local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
     if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
     if not frame then Create() end
-    local ph, eff = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
+    local ph, eff = select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
     local u = 768 / ((ph and ph > 0 and ph or 768) * (eff and eff > 0 and eff or 1))
     if shown and loop.rev == prep and u == unit and rot == vRot and r == vR and w == vW and sq == vSq then return end
     if loop.rev ~= prep then Prepare(loop) end
@@ -367,17 +356,16 @@ local function Update()
     Place(x, y, f)
 end
 
--- Called by MapTrail.OnChange with every publish: this module does not subscribe.
 function M.OnChange(s, what)
     snap, told = s, s.rev
     local loop = s.loop
     local rev = loop and loop.rev or false
-    -- A notice changes nothing, unless a change of the loop was marked with it and so published as the notice.
+    -- A notice outranks the tick that marks a change of the loop.
     if what == "notice" and rev == heard then return end
     heard = rev
     -- A loop taken away keeps nothing here.
     if not loop and prep then prep, far, pieceI, pieceX, pieceY = false, {}, {}, {}, {} end
-    -- Nothing is made before a loop can show (L1): Update makes it.
+    -- `Update` makes the frame, once a loop can show.
     if not frame and not (loop and s.options.miniTrail) then return end
     Update()
 end

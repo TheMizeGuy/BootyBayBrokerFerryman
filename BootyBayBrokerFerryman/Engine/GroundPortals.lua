@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
--- Portals of a piece (listed once per decoded cluster and kept in its slot) and where a point stands.
+-- The portals of a piece, where a cell's edge or corner leads into another piece, and `Locate`.
 local P = {}
 ns.GroundPortals = P
 
@@ -14,18 +14,18 @@ local cEdge, cRas, slotCorner, cInfo = C.cEdge, C.cRas, C.slotCorner, C.cInfo
 local pStart, pList, pCount, pAttr = C.pStart, C.pList, C.pCount, C.pAttr
 P.SNAP, P.CANDIDATES, P.LOC_OTHER, P.LOC_INDOORS, P.LOC_TRACED, P.TRACE_SLIP, P.DRY = 50, 4, 5, 10, 100, 4, true
 
--- The portals being listed: the other piece and the two ends; gen counts the lists begun.
+-- The list being made. `gen` rises with each, so a paused listing can tell its arrays were taken.
 local SO, SA, SB, SC, SD, sn, gen = {}, {}, {}, {}, {}, 0, 0
 local function put(other, a1, a2, b1, b2)
     sn = sn + 1
     SO[sn], SA[sn], SB[sn], SC[sn], SD[sn] = other, a1, a2, b1, b2
 end
--- ends ordered left, then right, as seen walking through the portal in direction (du, dv)
+-- The left end goes first, as seen walking in direction (`du`, `dv`): the funnel needs that order.
 local function emit(other, du, dv, a1, a2, b1, b2)
     if du * (b2 - a2) - dv * (b1 - a1) > 0 then put(other, b1, b2, a1, a2) else put(other, a1, a2, b1, b2) end
 end
 
--- the model walk on piece gid from (u1, v1) to (u2, v2), run-yards: straight, or through its centre
+-- Run-yards (yards at running speed) across a piece: straight, or by its centre.
 function P.transit(L, gid, u1, v1, u2, v2)
     local _, f, c = pieceAttr(L, gid)
     local d
@@ -42,8 +42,7 @@ function P.transit(L, gid, u1, v1, u2, v2)
     return d * (L.cell * L.factor[f])
 end
 
--- Lists the portals of piece gid, in the reference reader's order: its cell's south, east, north and west edge
--- lists, the portals inside its cell when the cell is split, the corner portals touching it.
+-- In the order of tools/terrain/reference/walk.lua, the reference reader the tests compare with.
 local function list(L, gid)
     sn = 0
     local s, G, K, pb = L.d.blocks, L.G, L.K, L.pb
@@ -94,7 +93,7 @@ local function list(L, gid)
             end
         end
     end
-    -- portals inside its cell when the cell is split into quadrants (finish found where they start)
+    -- Inside a split cell: on a middle line (types 0 and 1) or at its middle point.
     local sl = finish(L, decode(L, cl), cl)
     local _, _, _, myq = pieceAttr(L, gid)
     local pos = floor(cRas[sl * 144 + myq + 1] / P2[23]) - 1
@@ -114,8 +113,7 @@ local function list(L, gid)
             end
         end
     end
-    -- corners: the lists of the clusters that hold a cell whose corner portal can touch it (its own cell, or the
-    -- cells north-west and north-east of it, holding the north piece), in the reference's order of clusters
+    -- Corners are listed under their northern cell: this one, or its north-west or north-east one.
     local cc = cl % L.cCols
     local cr = (cl - cc) / L.cCols
     local nr, wc, ec, mr, mc = floor((R - 1) / K), floor((Cc - 1) / K), floor((Cc + 1) / K), floor(R / K), floor(Cc / K)
@@ -135,7 +133,6 @@ local function list(L, gid)
                     local qc = q % K
                     local xR, xC = ocr * K + (q - qc) / K, occ * K + qc
                     local yR, yC = xR + 1, se == 0 and xC + 1 or xC - 1
-                    -- xf + px == gid puts gid in x's cell, and yf + py in y's: no other corner can touch it
                     if xR == R and xC == Cc or yR == R and yC == Cc then
                         local cu, cv = (xR + 1) * G, se == 0 and (xC + 1) * G or xC * G
                         local _, _, _, xf = cellAt(L, xR, xC)
@@ -153,16 +150,16 @@ local function list(L, gid)
     return R * G, Cc * G
 end
 
--- Calls fn(ctx, other, u1, v1, u2, v2) for every portal of piece gid: its two ends in fine coordinates, left then
--- right as seen crossing from gid into the other piece. A portal is kept as one number: the other piece and the
--- ends in half fine cells from its cell's corner. fn must not list portals itself.
+-- Calls `fn(ctx, other, u1, v1, u2, v2)` for each portal, left end first. `fn` must not list
+-- portals, which could overwrite the list being read. A portal is kept as one number: the other
+-- piece and both ends, in half fine cells from the cell's corner.
 local function eachPortal(L, gid, fn, ctx)
     local i = gid % PS
     local cl = (gid - i) / PS
     local sl = decode(L, cl)
     local st = pStart[sl][i + 1]
     if st == 0 then
-        -- a job may pause while listing, and a call in between list again: then the list is made again
+        -- `list` may pause, and a call meanwhile may fill the same arrays: then start over.
         local ru, rv, g
         repeat
             gen = gen + 1
@@ -200,7 +197,7 @@ local function eachPortal(L, gid, fn, ctx)
 end
 P.eachPortal = eachPortal
 
--- the two pieces are the same or share a portal
+-- `P.Near`: whether two pieces are the same or share a portal.
 local hit
 local function Same(want, other) if other == want then hit = true end end
 function P.Near(L, r1, r2)
@@ -210,8 +207,9 @@ function P.Near(L, r1, r2)
     return hit
 end
 
----------------------------------------------------------------------------------------------------------------
--- Locate (FORMAT.md, "Reader API"). The previous piece's neighbourhood is a small stamped hash of pieces.
+-- Locate ------------------------------------------------------------------------------------------
+--
+-- The hash holds the pieces up to two portals from the previous one, with that distance.
 local HN = 1024
 local hKey, hVal, hStamp, hNow, prevL, prevQ, hFill = {}, {}, {}, 0, {}, 0, 0
 local function hop(piece)
@@ -231,7 +229,7 @@ local function notePrev(n, other)
     end
 end
 
--- the 4 x 4 owner raster at bit position pos (a two-level quadtree) into out[0..15]
+-- The piece that owns most of each of the cell's 4 x 4 squares, stored as a quadtree.
 local function readRaster(s, pos, wr, out)
     at(s, pos)
     if rb(1) == 1 then
@@ -252,8 +250,7 @@ local function readRaster(s, pos, wr, out)
 end
 P.readRaster = readRaster
 
--- the earliest portal of the piece being walked that the traced line crosses after t0, within tol fine cells; a
--- trace's stamp: another trace made while this one paused in a listing took tr, and this one's portals are not read
+-- `tr` keeps the earliest crossing after `t0`. A trace made in a pause may take it: `stamp` tells.
 local tr, trStamp = {}, 0
 local function traceCross(stamp, other, a1, a2, b1, b2)
     if stamp ~= tr.stamp then return end
@@ -285,7 +282,7 @@ local function traceCross(stamp, other, a1, a2, b1, b2)
     end
 end
 
--- the piece the walker stands on at (u, v), followed from piece p at (pu, pv) along the straight line, or nil
+-- Follows a straight line through the portals to the piece it ends on. Nil off the ground.
 local function trace(L, p, pu, pv, u, v, tol, ind)
     if ind == nil then tr.ind = nil else tr.ind = ind and true or false end
     trStamp = trStamp + 1
@@ -304,7 +301,7 @@ local function trace(L, p, pu, pv, u, v, tol, ind)
         if tr.best and tr.bt <= tx + (tol + 1) / len then
             p, tr.t0 = tr.best, tr.bt
         else
-            -- no portal crossed: the piece, when the line ends in its cell or just past it
+            -- No portal is crossed: still piece `p` when the line ends in its cell or just past it.
             local eu, ev = max(0, R * G - u, u - (R + 1) * G), max(0, Cc * G - v, v - (Cc + 1) * G)
             local cu, cv = pu + tr.du * tr.t0, pv + tr.dv * tr.t0
             local su, sv = max(0, R * G - cu, cu - (R + 1) * G), max(0, Cc * G - cv, cv - (Cc + 1) * G)
@@ -327,7 +324,7 @@ end
 
 local function locate(L, x, y, indoors, prev, px, py, found, g)
     local traced, sure
-    -- history is the previous look's only while the point and that look stand within the slip of its piece's cell
+    -- The previous look counts only near this point: after a flight or a long gap it says nothing.
     if prev and (off(L, prev, (L.x0 - x) / L.cell, (L.y0 - y) / L.cell) > P.TRACE_SLIP * P.TRACE_SLIP
         or px and off(L, prev, (L.x0 - px) / L.cell, (L.y0 - py) / L.cell) > P.TRACE_SLIP * P.TRACE_SLIP) then
         prev, px, py = nil, nil, nil
@@ -364,21 +361,21 @@ local function locate(L, x, y, indoors, prev, px, py, found, g)
                         local dd, o = sqrt(er * er + ec * ec) * cell, rown[sq]
                         if dd < pbest[o] then pbest[o] = dd end
                     end
-                    -- with floors in the data (format 5) the pieces whose floor lies nearest the point, within a
-                    -- yard of it, are under it, and the piece the raster names only when none does
+                    -- The data's floors decide before the raster: the pieces whose floor lies
+                    -- nearest the point, within a little over a yard.
                     local floors, sole = false, 0
                     for pi = 0, here and npc > 1 and npc - 1 or -1 do
                         und[pi] = ns.GroundWalks.On(L, first + pi, u, v)
                         if und[pi] and (not floors or und[pi] < floors) then floors = und[pi] end
                     end
                     for pi = 0, floors and npc - 1 or -1 do sole = sole + (und[pi] == floors and 1 or 0) end
-                    if here then sure = L.d.format == 5 and (npc == 1 or floors and true) end
+                    if here then sure = npc == 1 or floors ~= false end
                     for pi = 0, npc - 1 do
                         local gid, best, sc = first + pi, pbest[pi], 20 + pbest[pi]
                         if floors then best = und[pi] == floors and 0 or max(best, cell) end
                         if here and best == 0 then sc = 0 elseif here then sc = P.LOC_OTHER + 0.1 * min(best, 30) end
                         if sc < huge and (here or best <= P.SNAP) then
-                            -- the client's word on indoors tells pieces apart, not the one piece whose floor is there
+                            -- The only piece with floor here outweighs the client's indoors flag.
                             if indoors ~= nil and (pieceAttr(L, gid) % 2 == 1) ~= (indoors and true or false)
                                 and not (sole == 1 and sc == 0) then
                                 sc = sc + P.LOC_INDOORS
@@ -398,9 +395,9 @@ local function locate(L, x, y, indoors, prev, px, py, found, g)
         end
         if nc > 0 and ring >= 1 then break end
     end
-    -- a look made while this one paused took the scratch, which may hold another landmass's pieces: P.Locate redoes it
+    -- Another look took these arrays during a pause: `P.Locate` starts over.
     if lgen ~= g then return 0, nil, 0, false end
-    -- the followed piece (or the previous one) is a candidate even where the raster names it nowhere
+    -- The piece followed to, or the previous one, counts even where the raster does not name it.
     local keep, keepScore = traced, -bonus
     if not traced and prev then keep, keepScore = prev, P.LOC_OTHER - 30 end
     if keep then
@@ -421,16 +418,15 @@ local function locate(L, x, y, indoors, prev, px, py, found, g)
         if n == 1 then snap = offs[b] end
         if mine[b] and own == n - 1 then own = n end
         if mine[b] == 2 and under == n - 1 then under = n end
-        -- water's floor is its surface: a point under it may lie on the bank beside it, so the look is not sure
+        -- Water's floor is its surface, so the point may as well stand on the bank beside it.
         if mine[b] == 2 and under == n and P.DRY and lgen == g and pieceAttr(L, cand[b]) >= 2 then sure = false end
         score[b] = huge
     end
     return n, snap, under > 0 and under or own > 0 and own or n, sure and under > 0
 end
--- The pieces the point may stand on, best first, in found[1..n], the yards it lies off the ground (nil: none),
--- own: the pieces that lead and lie under the point (the one the raster names; with floors in the data those whose
--- floor does), else its cell's pieces, which lead (none: n), and sure: the data's floor says so. A Locate
--- that a job paused in is made again when another ran meanwhile: they share these arrays.
+-- Fills `found[1..n]`, best first. Returns `n`, the yards off the ground, `own` (how many cannot be
+-- told apart under the point) and `sure` (the data's floor settled it). Starts over when another
+-- look took the shared arrays during a pause.
 function P.Locate(L, x, y, indoors, prev, px, py, found)
     local n, snap, own, sure, g
     repeat

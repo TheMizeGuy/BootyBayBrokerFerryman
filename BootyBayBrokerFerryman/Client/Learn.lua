@@ -1,26 +1,26 @@
 local ADDON, ns = ...
 
--- The Ledger's learning rules (INTERFACES 5.2, DESIGN 5 "What ships measured, and what is learned"): what a
--- Senses fact, a tick or the flight window teaches. The Ledger owns the saved tables and hands them over at
--- login; everything here is reached through Ledger.Note, Ledger.Tick and Ledger.Taxi.
+-- What is learned in play: from the facts of `Senses`, from each tick and from the flight window.
+-- `Ledger` owns the saved tables and passes every event on to this file.
 local M = {}
 ns.Learn = M
 
 local huge, sqrt, min, max, floor, abs = math.huge, math.sqrt, math.min, math.max, math.floor, math.abs
-local FAR, CAST_WINDOW, PORTAL_WINDOW, EXIT_REACH, PORTAL_START_MATCH, RIDE_END = 50, 20, 60, 40, 15, 100
+local FAR, CAST_WINDOW, PORTAL_WINDOW, EXIT_REACH, WALKED_IN, RIDE_END = 50, 20, 60, 40, 150, 100
 M.RIDE_EARLY, M.RIDE_LATE = 7, 4
--- A speed is travel speed once held unchanged this long: past Sprint, Dash and the speed potions (15 to 20 s),
--- so a mount, a form or an aura counts. A summon offer is answered within two minutes.
+-- Seconds. `SUSTAIN` outlasts Sprint, Dash and the speed potions (15 to 20), so that only a mount,
+-- a form or an aura sets the travel speed. A summon can be accepted for two minutes.
 local SUSTAIN, SUMMON_WINDOW, RECENT, CHOSE = 30, 120, 3, 5
-local FM, PORTAL_START = { [1] = true }, { [2] = true, [3] = true, [4] = true }
--- Follow-up reads are aimed at fixed offsets from the triggering fact, a hair early, so frame timing never
--- pushes the last one past SAMPLE_TRIES * SAMPLE_GAP.
+local FM = { [1] = true }
+-- Follow-up reads come this much early, so that frame timing never pushes the last one out of the
+-- window of `SAMPLE_TRIES * SAMPLE_GAP` seconds.
 local LOOK_EARLY = 0.002
 
 local S, Changed = { char = false }, false
 local seen, outdoor = { t = -huge }, { t = -huge }
 local loading, loadT, castT, deathT, summonT, flight, ride = false, false, -huge, -huge, -huge, false, { start = false }
-local wantHearth, wantSpell, wantBound, wantPortal, wantExit, exitT = false, false, false, false, false, 0
+local wantHearth, wantSpell, wantBound, wantDoor = false, false, false, false
+local unseen = false    -- an instance entered with no read at its door: where the last read was, and the reach from there
 local tries, looking, lookT, tickT, holdV, holdT, holdSwim = 0, false, 0, -huge, 0, 0, false
 local hops = {}
 local slots, chosen, choseT = {}, false, -huge    -- the last window read's slot to node; the stop chosen in it, when
@@ -28,13 +28,12 @@ local missed = {}       -- vessels whose estimated departure a wait saw pass: un
 
 local function Now() return ns.Env.Now() end
 local function Dist(m1, x1, y1, m2, x2, y2) return m1 == m2 and sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2) or huge end
--- Saved positions keep whole yards and times whole seconds: the client writes every other number with 17
--- digits, so the saved text stays small.
+-- Rounds what is saved, because the client writes any other number with 17 digits.
 local function R(v, step) step = step or 1 return floor(v / step + 0.5) * step end
 local function Learned(f, n) f.b, f.t, f.n = S.build, floor(Now()), n or (f.n or 0) + 1 return f end
 local function Merge(old, m, x, y)
     if old and Dist(old.m, old.x, old.y, m, x, y) <= ns.Ledger.MATCH then return Learned(old) end
-    return Learned({ m = m, x = R(x), y = R(y), s = 0 }, 1)
+    return Learned({ m = m, x = R(x), y = R(y) }, 1)
 end
 local function Median(list)
     local s, n = {}, #list
@@ -58,11 +57,11 @@ function M.Attach(state, changed)
     S, Changed = state, changed
     for path in pairs(missed) do missed[path] = nil end
     ride.start, flight, loading, loadT = false, false, false, false
-    wantHearth, wantSpell, wantBound, wantPortal, wantExit = false, false, false, false, false
+    wantHearth, wantSpell, wantBound, wantDoor, unseen = false, false, false, false, false
 end
 
--- A position is taken only when two reads half a second apart agree (env.still), never inside a loading
--- screen; while no tick runs, up to SAMPLE_TRIES one-shot follow-up reads (INTERFACES decision 42).
+-- A place is learned only where the player stands still. While no tick runs, up to `SAMPLE_TRIES`
+-- single reads look for that moment.
 local Look
 local function Schedule()
     local L = ns.Ledger
@@ -83,44 +82,31 @@ local function Bind(name, m, x, y)
     if char.bind and char.bind.name ~= name then char.bind = nil end
     Store(char, "bind", m, x, y).name = name
 end
--- A portal spell's jump counts only from where the portal was opened.
+-- Ferryman up to 0.12.12 drops an entrance whose `ok` is no boolean. Nothing here reads it.
+local function Door(map, old, m, x, y)
+    local d = Merge(old, m, x, y)
+    d.ok, S.acct.doors[map] = d.ok or false, d
+    Changed("doors")
+end
+-- Only a jump from where the portal was opened shows where it leads.
 local function Jumped(w)
     if w and Dist(seen.m, seen.x, seen.y, w.m, w.x, w.y) <= EXIT_REACH then w.jumped = true end
 end
--- outdoor.on: every read since the last outdoor one followed on (no gap over 1.5 s, jump or loading screen), so
--- the way from it indoors to a portal is known to start there.
+-- `outdoor.on`: every read since the last one outdoors has followed without a gap, so the way to an
+-- instance's portal began there.
 local function Track(env)
     if loading or not env.ok then return end
     if env.jump then Jumped(wantSpell) end
     outdoor.on = outdoor.on and not env.jump and env.now - seen.t <= 1.5
-    seen.m, seen.x, seen.y, seen.t, seen.moving = env.landmass, env.x, env.y, env.now, ns.Senses.moving == true
-    seen.instance, seen.map = env.instance, env.instanceMap
+    seen.m, seen.x, seen.y, seen.t = env.landmass, env.x, env.y, env.now
     if not (env.instance or env.indoors) then
         outdoor.m, outdoor.x, outdoor.y, outdoor.t, outdoor.on = env.landmass, env.x, env.y, env.now, true
     end
 end
--- A full list makes room by dropping the oldest single traversal.
-local function Portal(w, m, x, y)
-    local portals, hit, old = S.char.portals, nil, nil
-    for i, q in ipairs(portals) do
-        if Dist(q.m1, q.x1, q.y1, w.m, w.x, w.y) <= PORTAL_START_MATCH then hit = i end
-        if q.n == 1 and (not old or q.t < portals[old].t) then old = i end
-    end
-    local q = hit and portals[hit]
-    if q and Dist(q.m2, q.x2, q.y2, m, x, y) <= ns.Ledger.MATCH then
-        Learned(q)
-    else
-        hit = hit or (#portals < 20 and #portals + 1) or old
-        if not hit then return end
-        portals[hit] = Learned({ m1 = w.m, x1 = R(w.x), y1 = R(w.y), m2 = m, x2 = R(x), y2 = R(y),
-            sec = R(w.sec, 0.1), s = 0 }, 1)
-    end
-    Changed("landings")
-end
 local function Sample(env)
     if loading or not env.ok or env.still < ns.Ledger.SAMPLE_GAP then return end
     local E, m, x, y, t, w, late = ns.Env, env.landmass, env.x, env.y, env.now, wantHearth, 0
-    -- At the bind place: its name is the subzone's, or in a city the zone's.
+    -- A bind place is named after its subzone, or in a city after the zone.
     local name = (wantHearth or wantBound) and E.BindName() or ""
     local here = name ~= "" and (E.SubZone() == name or E.MapName(env.uiMap) == name)
     if w and (t - w.t > CAST_WINDOW or env.instance) then wantHearth = false end
@@ -136,11 +122,10 @@ local function Sample(env)
     end
     w, late = wantBound, ns.Ledger.SAMPLE_TRIES * ns.Ledger.SAMPLE_GAP
     if here and w and t - w.t <= late and Dist(m, x, y, w.m, w.x, w.y) <= ns.Ledger.MATCH then Bind(name, m, x, y) end
-    w, wantBound, wantPortal = wantPortal, false, false
-    if w and t - w.t <= RECENT and not env.instance then Portal(w, m, x, y) end
-    local d = wantExit and t - exitT <= late and S.acct.doors[wantExit]
-    if d and not d.ok and Dist(d.m, d.x, d.y, m, x, y) <= EXIT_REACH then d.ok = Changed("doors") end
-    wantExit = false
+    w, wantBound, wantDoor = wantDoor, false, false
+    if w and t - w.t <= late and not env.instance and Dist(m, x, y, w.m, w.x, w.y) <= w.reach then
+        Door(w.map, nil, m, x, y)
+    end
 end
 Look = function()
     looking, tries = false, tries - 1
@@ -148,7 +133,7 @@ Look = function()
     local env = ns.Env.Read()
     Track(env)
     Sample(env)
-    if (wantHearth or wantSpell or wantBound or wantPortal or wantExit) and tries > 0 then Schedule() end
+    if (wantHearth or wantSpell or wantBound or wantDoor) and tries > 0 then Schedule() end
 end
 
 local function Landed(env, anchor)
@@ -173,7 +158,7 @@ local function Landed(env, anchor)
     Learned(fly, #fly.samples)
     Changed("fly")
 end
--- The one vessel that calls at dock a and runs (shipped so, or seen to); none, or two, is timed by no ride.
+-- 0 when no running vessel calls at the dock, or more than one: the ride cannot tell which it is.
 local function VesselAt(a)
     local net, found = S.net, 0
     for v = 1, net.VesselCount do
@@ -181,11 +166,10 @@ local function VesselAt(a)
     end
     return max(found, 0)
 end
--- The ride ends at the last read that moved without walking: the boat docking, not where the player stops. Left
--- standing, the deck slowing at a steady rate came to rest 2 d / v after it. A ride that took the table's time
--- teaches where in its lap the vessel is, on the realm's one timetable of it (Clock.Observe, the shipped row's claim
--- its prior); one that did not teaches that the table is not this vessel's. The vessel's last six observations are
--- kept (account.clock), whether the ride crossed a client build with them.
+-- A ride ends when the deck last moved without the player walking, not where the player stops. A
+-- deck that slows evenly takes 2 d / v seconds for its last `d` yards. Only a ride that took the
+-- timetable's time teaches the phase; any other shows that the shipped schedule is not this
+-- vessel's.
 local function Observed(path, t, x, r, laps, miss)
     local list = S.acct.clock[path] or {}
     S.acct.clock[path], list[#list + 1] = list, { t = floor(t), laps = laps, miss = R(miss, 0.1), r = r, x = x }
@@ -206,7 +190,8 @@ local function Rode(env)
         local tt = ns.ArrivalTimes.Current(v) and S.realm.phases[path] or C.New(P, C.Start(P, prior) / P, S.build)
         local x = tt.phase and tt.build ~= S.build or nil
         S.realm.phases[path], tt.off = tt, nil
-        Observed(path, env.now, x, C.Observe(tt, ride.start - net.Offset(v, ride.call), env.now, S.build, prior, P, lo, hi))
+        -- Seen at the departure and not at the landing: the doubt has grown since then.
+        Observed(path, env.now, x, C.Observe(tt, ride.start - net.Offset(v, ride.call), ride.start, S.build, prior, P, lo, hi))
         ns.ArrivalTimes.Rode(v, ride.call, ride.start, endT)
     else    -- the first ride off the table's time is passed over; a second in a row drops the timetable
         local tt = S.realm.phases[path]
@@ -225,21 +210,20 @@ local function LoadEnd(env, isLogin, isReload)
             Learned(l, #l.samples)
             Changed("loading")
         end
-        if gone <= 600 and seen.m and (not seen.moving or loadT - seen.t <= 2) and env.ok and not (env.instance or seen.instance
-            or env.dead or env.taxi or flight or summoned or ns.Senses.carried or ride.start)
-            and loadT - castT > CAST_WINDOW and Dist(env.landmass, env.x, env.y, seen.m, seen.x, seen.y) > 500
-            and not net.Nearest(seen.m, seen.x, seen.y, PORTAL_START, ns.Senses.CARRY_REACH) then
-            wantPortal = { m = seen.m, x = seen.x, y = seen.y, sec = gone, t = env.now }
+        -- An instance's door is the last place outdoors, read just before the screen. With no tick there
+        -- is often no such read, and then it is where the player comes out, if they can have walked in
+        -- from the last place read: a boot from the instance ends at a graveyard.
+        local map, k, moved = env.instanceMap, env.instance and net.EntranceOfMap(env.instanceMap), max(castT, deathT)
+        local walked = (loadT - seen.t) * ns.Ledger.Knowledge().vLand
+        if unseen and not (env.instance or env.dead or summoned) and loadT - castT > CAST_WINDOW then wantDoor, unseen.t = unseen, env.now end
+        unseen = false
+        if k and not select(3, net.Entrance(k)) and not (flight or summoned) then
+            if outdoor.on and outdoor.t > moved and loadT - seen.t <= RECENT then
+                Door(map, acct.doors[map], outdoor.m, outdoor.x, outdoor.y)
+            elseif not acct.doors[map] and seen.t > moved and walked <= WALKED_IN then
+                unseen = { map = map, m = seen.m, x = seen.x, y = seen.y, reach = EXIT_REACH + walked }
+            end
         end
-        local k = env.instance and net.EntranceOfMap(env.instanceMap)
-        if k and not select(3, net.Entrance(k)) and outdoor.on and outdoor.t > max(castT, deathT)
-            and loadT - seen.t <= RECENT and not (flight or summoned) then
-            local old = acct.doors[env.instanceMap]
-            local d = Merge(old, outdoor.m, outdoor.x, outdoor.y)
-            d.ok, acct.doors[env.instanceMap] = d == old, d
-            Changed("doors")
-        end
-        if seen.instance and not env.instance and acct.doors[seen.map] then wantExit, exitT = seen.map, env.now end
         Jumped(wantSpell)
         -- The cast windows count time the player could act in, not the loading screen.
         if wantHearth then wantHearth.t = wantHearth.t + gone end
@@ -309,9 +293,8 @@ function M.Note(fact, env, a, b)
     end
 end
 
--- Travel speed: the highest readable speed held unchanged for SUSTAIN seconds of ticks, outdoors on the ground
--- or swimming, alive and carried by nothing; a jump, a stop, a step indoors or a hidden reading passes over the
--- hold without breaking it. Also the end of a timed ride.
+-- Learns the highest speed held for `SUSTAIN` seconds. A jump, a stop, a step indoors or a hidden
+-- speed neither counts nor breaks the hold. It also notes when a deck last moved.
 function M.Tick(env)
     local v, swim, char, net, gap = env.speed, env.swimming, S.char, S.net, env.now - tickT
     tickT = env.now
@@ -354,6 +337,7 @@ function M.Taxi(nodes, n)
     end
     if not m then return nil, false end
     local old, row, count, same = char.flights[m], char.chains[cur] or {}, 0, true
+    for id in pairs(old and old.nodes or {}) do set[id] = set[id] or not row[id] or nil end     -- out of his reach is still learned, unless he flew there before
     for id in pairs(set) do count, same = count + 1, same and old ~= nil and old.nodes[id] == true end
     for _ in pairs(old and old.nodes or {}) do count = count - 1 end
     same = old ~= nil and same and count == 0
@@ -371,26 +355,24 @@ function M.Taxi(nodes, n)
     if not same then Changed("flights") end
     return m, not same
 end
--- The flight under way: { from, t, loads, to } or false; read only (5.5.13).
+-- The flight under way, `{ from, t, loads, to }`, or false. Never write to it.
 function M.Flight() return flight end
 function M.Ride() return ride.start and ride end
--- The realm's one timetable of vessel v as it may be shown at now (5.2.1, Clock.View, into out when given): false
--- with none, none usable, or one whose estimated departure a wait saw pass this session.
+-- The vessel's times from the player's own rides, as they may be shown now. False when they say
+-- nothing usable, or when an estimated departure passed without it this session.
 function M.Timetable(v, now, out)
     local tt = not missed[(S.net.Vessel(v))] and S.realm.phases[(S.net.Vessel(v))]
     return tt and ns.Clock.View(tt, now, S.build, select(6, S.net.Service(v)), out) or false
 end
--- Whether path's timetable is set aside for the session; set: a wait saw its estimated departure pass (5.5.11 P5).
 function M.Missed(path, set) if set and not missed[path] then missed[path] = Changed("vessels") end return missed[path] == true end
 local function Fin(v) return type(v) == "number" and v == v and v > -huge and v < huge end
--- The longer Zephras stop invalidates earlier phases as well as periods, including those in zone copies.
+-- Build 71346 made the stop of path 11457 longer, so times learned there before it are wrong.
 local function CurrentSchedule(path, tt)
     return ns.Clock.Valid(tt) and (path ~= 11457 or (tonumber(tt.build:match("%d+$") or "") or 0) >= 71346)
 end
--- A saved timetable tt of path p, whether it is kept (Ledger's validation). One an older version saved with the zone
--- copies it was learned on (at) and other copies' timetables (alt) becomes one: its phase, seen, count and build the
--- latest seen's, its period and sigma the surest valid one's. A timetable the rides never refined takes the shipped
--- period and starting sigma (Clock.Start) of vessel v when they changed.
+-- Whether a saved timetable is kept. An older version saved one for each copy of a zone (`alt`):
+-- they become one, with the phase last seen and the surest period. One that no ride refined takes
+-- the shipped period, which may have changed.
 function M.One(phases, p, tt, v)
     local C, all, last, sure = ns.Clock, { tt }, nil, nil
     for _, a in ipairs(type(tt) == "table" and type(tt.alt) == "table" and tt.alt or {}) do all[#all + 1] = a end
@@ -411,7 +393,8 @@ function M.One(phases, p, tt, v)
     if v and tt.wide and not (prior and prior.period == tt.wide) then tt.wide, tt.strikes = nil, nil end
     return C.Valid(tt)
 end
--- A saved account.clock list (Ledger's validation): at most six observations, each { t, laps, miss, r, x }.
+-- Whether a vessel's saved rides are well formed: `t` when, `laps` since the ride before, `miss`
+-- seconds off, `r` what `Clock.Observe` made of it, `x` true across a change of the client build.
 local RESULT = { first = true, refined = true, anchored = true, reset = true }
 function M.Record(list)
     local n = 0
@@ -423,7 +406,7 @@ function M.Record(list)
     return type(list) == "table" and n == #list
 end
 
--- Where the hearthstone lands until learned: the inn point of the bind place, else the town point named so.
+-- A guess at where the hearthstone lands, until its use teaches the place.
 function M.BindGuess(name)
     local E, net = ns.Env, S.net
     for k = 1, net.BindCount or 0 do

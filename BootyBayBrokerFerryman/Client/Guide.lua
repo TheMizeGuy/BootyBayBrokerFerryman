@@ -1,8 +1,8 @@
 local ADDON, ns = ...
 
--- Following RestedXP (INTERFACES 5.5.10): the target of its arrow becomes a quiet destination. RestedXP's frame
--- is read on the frame after each assignment of its arrow; nothing of it is written but the two post-hooks and
--- three on its window's Show, Hide and SetShown. Its window closed, nothing of it is followed.
+-- Follows RestedXP: the target of its arrow becomes a destination, without sounds and with few
+-- notices. Its frames are only read and post-hooked. The look comes a frame after a hook, because
+-- RestedXP calls `SetShown` before it sets the arrow's new `element`.
 local M = {}
 ns.Guide = M
 
@@ -21,7 +21,8 @@ local function Same(m1, x1, y1, m2, x2, y2)
     return m1 == m2 and (not m1 or abs(x1 - x2) <= M.SAME and abs(y1 - y2) <= M.SAME)
 end
 
--- RestedXP's own rule for an arrow target, on a landmass with walking data: uiMap, mx, my and its step; or false.
+-- The targets that RestedXP's own arrow would take, on landmasses with walking data. `zone` is a
+-- `uiMap`, and `x` and `y` are percentages.
 local function Target(e)
     if type(e) ~= "table" then return false end
     local step, parent, map, x, y = e.step, e.parent, e.zone, e.x, e.y
@@ -37,7 +38,6 @@ local function Target(e)
     return map, x / 100, y / 100, step
 end
 
--- Within the arrival distance of the player, on the same landmass.
 local function Near(snap, map, mx, my)
     local m, x, y = Env.MapToWorld(map, mx, my)
     local pm, px, py = Env.Position()
@@ -46,12 +46,14 @@ end
 
 local Look
 local function Later() later = false Look() end
--- One timer at a time for each: the next frame's look, and the end of a wait.
+-- One timer is enough. The one that runs is never due after the moment a newer target may be taken,
+-- and a look that comes too early waits again.
 local function Wait(seconds) if not later then later = true Env.After(seconds, Later) end end
--- RestedXP's calls on its arrow and window (the hooks stay) ask a look only while following is on; OnChange forces it
+-- Hooks cannot be removed, so they ask for a look only while following is on. They pass their frame
+-- as `force`, hence the test for true. `OnChange` forces the look that ends a followed trip.
 local function Soon(force) if not soon and (was or force == true) then soon = true Env.After(0, Look) end end
 
--- The look: its order fixes every rule's precedence (5.5.10).
+-- The order of these tests decides which rule wins.
 Look = function()
     soon = false
     local snap = Driver.Snapshot()
@@ -87,8 +89,6 @@ Look = function()
     if not Driver.Go("point", 0, map, mx, my, nil, M.SOURCE) and mine then Driver.Stop(M.SOURCE) end
 end
 
--- After a "state" or "option" publish: the hooks go in once the option is on; turned on, it forgets what was
--- given and dismissed.
 function M.OnChange(snapshot, what)
     if what ~= "state" and what ~= "option" then return end
     local on = snapshot.options.followGuide and snapshot.options.planner
@@ -103,7 +103,7 @@ function M.OnChange(snapshot, what)
     if fire then Soon(true) end
 end
 function M.Active() local o = Driver.Snapshot().options return M.present and o.followGuide == true and o.planner == true end
--- Whether a pin at that map position is where RestedXP's arrow points now (within SAME): its own pin, set there.
+-- RestedXP sets the map pin itself for some steps: a pin where its arrow points is its own.
 function M.Owns(uiMap, mx, my)
     local map, x, y = Target(arrow and arrow.element)
     return map and Same(map, x, y, uiMap, mx, my) or false
@@ -114,7 +114,7 @@ function M.Login()
         or false
     if M.present then Driver.Subscribe(M.OnChange) end
 end
--- The player ended a trip (Driver.Stop "hand"): the step RestedXP shows now is not followed (G6).
+-- The player ended a trip, so the step that RestedXP shows now is not followed.
 function M.Stopped()
     local e = arrow and arrow.element
     dismissed = type(e) == "table" and e.step or false

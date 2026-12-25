@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
--- Client events turned into facts. It owns the addon's only event frame.
+-- Turns client events into facts for `Driver`. It owns the addon's only event frame.
 local M = {}
 ns.Senses = M
 
@@ -13,7 +13,8 @@ local FLIGHT_KINDS, TRAM = { [1] = true }, { [3] = true }
 
 local frame, sink
 local onFlight, looks, deadSeen = false, 0, false     -- looks: reads of the taxi flag due after a loss of control
--- thaw: carried through a loading screen, the read it closed on can stand still for most of a second; ownT: since
+-- thaw: the loading screen has closed on a carried player, whose position can then stand still for
+-- most of a second; ownT: since
 local thaw, ownT = false, false     -- when a carried player has moved at their own pace by a dock, platform or lift
 local pewLogin, pewReload, pewDone = false, false, false
 local zoneTime, pinDue, spellsDue, taxiDue = false, false, false, false
@@ -45,8 +46,7 @@ local function FlushTaxi()
         Emit("taxiOpen")
     end
 end
--- A node chosen in the flight window, by its button or any caller of TakeTaxiNode (5.5.13): the window is read
--- first when it opened this frame.
+-- After `TakeTaxiNode`. A window opened in this frame is read first, or its slots are unknown.
 local function Chose(slot) FlushTaxi(); Emit("chose", slot) end
 
 local LATER = {
@@ -67,7 +67,8 @@ local LATER = {
 local H = {}
 function H.ADDON_LOADED(name) if name == ADDON then Emit("loaded") end end
 
--- Each by itself: an event this client does not know raises, is told once, and the rest still register (decision 167).
+-- Registering an event that the client does not know raises, so each has its own `pcall`. One
+-- failure must not stop the rest.
 local function Listen(event, unit)
     if unit then frame:RegisterUnitEvent(event, unit) else frame:RegisterEvent(event) end
 end
@@ -101,7 +102,7 @@ end
 function H.PLAYER_ENTERING_WORLD(isLogin, isReload)
     ns.ArrivalTimes.World(false)
     isLogin, isReload = isLogin == true, isReload == true
-    -- the screen is still up (it comes down at LOADING_SCREEN_DISABLED): the walking data entered loads behind it
+    -- The loading screen is still up and hides the time that this load takes.
     if M.loading or isLogin or isReload then ns.Env.LoadEntered() end
     if M.loading then
         pewLogin, pewReload = isLogin, isReload
@@ -175,7 +176,8 @@ end
 H.PLAYER_ALIVE, H.PLAYER_UNGHOST = Alive, Alive
 function H.CORPSE_IN_RANGE() Emit("corpseNear") end
 function H.CORPSE_OUT_OF_RANGE() Emit("corpseFar") end
--- The body (5.5.14) on the player's map, else its continent's: uiMap, mx, my; nil for none (or one in an instance).
+-- The player's corpse as `uiMap, mx, my`, on their map or a parent up to the continent (`mapType`
+-- 2). Nil when there is none, or when it lies in an instance.
 function M.Body()
     local uiMap = C_Map.GetBestMapForUnit("player")
     while uiMap and not issecretvalue(uiMap) do
@@ -193,11 +195,7 @@ function H.TAXIMAP_OPENED()
     ns.Env.After(0, FlushTaxi)
 end
 
-function H.TAXIMAP_CLOSED()
-    taxiDue = false
-    Emit("taxiClosed")
-end
-
+function H.TAXIMAP_CLOSED() taxiDue = false end
 function H.TAXI_NODE_STATUS_CHANGED() Emit("taxiNodes") end
 local function Zone()
     local t = ns.Env.Now()
@@ -231,17 +229,17 @@ local function Spells()
 end
 H.SPELLS_CHANGED, H.PLAYER_TALENT_UPDATE = Spells, Spells
 
-function H.ADDON_RESTRICTION_STATE_CHANGED() ns.ArrivalTimes.Clear(false); Emit("restricted") end
-function H.GROUP_ROSTER_UPDATE() ns.ArrivalTimes.Clear(false); Emit("party") end
+function H.ADDON_RESTRICTION_STATE_CHANGED() ns.ArrivalTimes.Clear(false) end
+H.GROUP_ROSTER_UPDATE = H.ADDON_RESTRICTION_STATE_CHANGED
 function H.PLAYER_TARGET_CHANGED() ns.Seen.Sight("target") end
 function H.UPDATE_MOUSEOVER_UNIT() ns.Seen.Sight("mouseover") end
--- A service window: Seen learns who stands there (INTERFACES 5.8); the client still sends these five by themselves.
+-- Service windows, for `Seen`. The client still announces the five below by events of their own;
+-- the numbers are the kinds of `Seen`.
 function H.PLAYER_INTERACTION_MANAGER_FRAME_SHOW(kind) ns.Seen.Window(kind) end
 for event, kind in pairs({ TRAINER_SHOW = 7, BARBER_SHOP_OPEN = 62, PET_STABLE_SHOW = 22, CONFIRM_BINDER = 20,
     BATTLEFIELDS_SHOW = 23 }) do
     H[event] = function() ns.Seen.Window(kind, true) end
 end
--- A talk window, a guard's answer: Seen keeps the options and reads the point the answer may set.
 function H.GOSSIP_SHOW() ns.Seen.Talk() end
 function H.GOSSIP_CLOSED() ns.Seen.Talk(true) end
 function H.DYNAMIC_GOSSIP_POI_UPDATED() ns.Seen.Guard() end
@@ -270,20 +268,19 @@ function M.Start(fn)
     end
 end
 
--- Carried motion (INTERFACES 5.3 with 16.2): three swept reads in a row starting near a dock, platform or
--- lift. A read at rest breaks the run, so the single steps seen at portals and at zone-in never add up. The
--- ring keeps the reads of the last second; each step is measured from the previous tick's read, since other
--- callers read the position between ticks.
+-- Carried: `SWEPT_TICKS` reads in a row that moved the player without walking, begun near a dock,
+-- platform or lift. Portals and loading screens give only single steps like that. A step is
+-- measured from tick to tick, because other code reads the position in between.
 local RING, GAP, NEAR_WINDOW = 8, 1.5, 45
 local rt, rx, ry, rm = {}, {}, {}, {}
 for i = 1, RING do rt[i], rx[i], ry[i], rm[i] = -1e9, 0, 0, false end
 local head, run, startM, startX, startY, gaveUp, blind = 1, 0, 0, 0, 0, false, false
--- The last anchor in reach of an unswept read: walking on a deck as the vessel gathers speed starts the run
--- out of reach of the dock. Only a run of readable steps on the ground out of a fight is taken for that walk
--- (blind: one was not): a charge, a knockback or a mount with its speed hidden is none.
+-- The dock last in reach, for a player who walks on the deck while it gathers speed, so that the
+-- run begins away from the dock. `blind`: a step of the run fell in a fight, in the air or with the
+-- speed hidden, so it may be a charge or a knockback.
 local checkM, checkX, checkY, checkA, nearA, nearT, nearM = false, 0, 0, 0, 0, -1e9, false
--- The last read at rest that did not move (still counts a deck's first creep): a deck leaving from rest at a
--- steady acceleration left 2 d / v before a read d yards on.
+-- The last read at rest. It dates the departure: a deck that gathers speed evenly needs 2 d / v
+-- seconds for its first `d` yards.
 local restM, restX, restY, restT = false, 0, 0, -1e9
 
 local function MovedOverSecond(env, best)
@@ -316,14 +313,14 @@ function M.Feed(env, vMax)
     local own = was and env.ok and (env.speed or 0) > 0 and not env.jump and env.moved <= 1.5 * math.max(vMax or 0, env.run or 0) * env.dt
     ownT = own and (env.landmass == ns.Net.TramMap or NearestAnchor(CARRY_KINDS, M.CARRY_REACH, env.landmass, env.x, env.y) > 0)
         and (ownT or env.now) or false
-    -- in an instance with no position a deck's ride is over (the tram's map keeps one: left)
+    -- An instance that hides the position ends a deck's ride. The tram's own map does show one.
     if was and (left or env.taxi or env.dead or env.instance and not env.ok or (env.ok and env.still >= (thaw and THAW or 1))
         or ownT and env.now - ownT >= OWN) then
         M.carried, run, gaveUp, thaw, ownT = false, 0, false, false, false
         Emit("dropped")
     end
     M.held = M.held and env.taxi
-    -- a landing no event told: off the taxi and at rest
+    -- A landing can come without its event: off the taxi and at rest is one too.
     if onFlight and not env.taxi and env.ok and env.still >= STILL then onFlight = false end
     if env.taxi and not (onFlight or M.held) then TookOff(env.landmass, env.x, env.y) end
     if was then return end
@@ -360,7 +357,7 @@ function M.Feed(env, vMax)
     if run >= SWEPT_TICKS and not gaveUp then
         local anchor = NearestAnchor(CARRY_KINDS, M.CARRY_REACH, startM, startX, startY)
         if anchor == 0 and not blind and nearM == env.landmass and env.now - nearT <= NEAR_WINDOW then anchor = nearA end
-        -- the tram's own map has one line and no other ride: a run from rest there left the nearer platform
+        -- The tram's map has no other ride: a run from rest there left the nearer platform.
         if anchor == 0 and not blind and startM == ns.Net.TramMap and restM == startM and env.now - restT <= 25 then
             anchor = NearestAnchor(TRAM, math.huge, startM, startX, startY)
         end

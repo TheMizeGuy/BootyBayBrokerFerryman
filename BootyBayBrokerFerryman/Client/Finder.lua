@@ -1,6 +1,7 @@
 local ADDON, ns = ...
 
--- The box supplies the texts and owns the lifetime of the search index (INTERFACES 5.7).
+-- What stands behind the search box: the index of places, the rows for a text and their travel
+-- times. The index exists only while the box is open.
 local M = {}
 ns.Finder = M
 
@@ -8,8 +9,7 @@ M.REST, M.TRIES = 0.25, 3      -- seconds a text rests before its rows are plann
 
 local format, find, gmatch, gsub, huge = string.format, string.find, string.gmatch, string.gsub, math.huge
 local Find, Env, Lead, Request, Bytes = ns.Find, ns.Env, ns.Lead, ns.Request, ns.Bytes
--- what a text may ask for, in the order a tie names it: the flight master, which no status row speaks of, then the
--- learnable services
+-- The kinds a text can ask for, keys of `kinds`. On a tie the first one wins.
 local ASKED = { 6, 5, 7, 8, 10, 17, 20, 21, 22, 23, 24, 62 }
 local WIDTH = 20        -- a record of the gazetteer (tools/gazetteer/FORMAT.md)
 
@@ -17,17 +17,18 @@ local T, kinds, lines, repairWord, classWord, className, trainer, skill, profs =
 local open, built, job, again, text, subs = false, false, false, false, "", {}
 local rows = { n = 0 }
 local ctx = { faction = false, class = 0, classWord = classWord, mass = 0, x = false, y = 0, v = 7, fig = nil }
--- The index beside Find's own: entries 1 to nG are the gazetteer's records in order; src: what a later one stands
--- for (a stop, an entrance, a town point), at: a listed record's area.
+-- Entries 1 to `nG` are the gazetteer's records, in order. For entry `nG + j`, `src[j]` is its
+-- stop, entrance or town point, or a learned place's title, and `at[j]` the area of a record of the
+-- shipped list.
 local nG, src, at, zoneName = 0, {}, {}, {}
 local stop = { kind = "stop", anchor = 0 }
 local zone, zoneMap = false, 0
 local figAt, figX, figY, figWant = -huge, 0, 0, false
-local proof = { n = 0, e = {}, mass = {}, x = {}, y = {}, uiMap = {}, kind = {}, ref = {} }
+local proof = { n = 0, e = {}, mass = {}, x = {}, y = {}, kind = {}, ref = {} }
 local proved, proofWant, rest, rested, ordered, tries = {}, false, false, false, false, 0
 
--- A kind: its word on a row, the name of an unnamed place of it, the folded words a text names it by, and as
--- phrases (says) each client word and each short form, padded with spaces.
+-- `word` stands on a row, and `place` names a place of the kind that has no name. `more`, split at
+-- "|", and `short`, split at spaces, are other words that players type.
 local function Kind(word, place, more, short)
     local k = { word = word or false, place = place or false, says = {}, words = Find.Fold((word or "") .. " "
         .. (place ~= word and place or "") .. " " .. (more or "") .. " " .. (short or "")) }
@@ -55,7 +56,8 @@ local function Words()
         [89] = Kind(nil, nil, nil, T.FIND_WORDS_TRAM), [90] = Kind(LFG_TYPE_DUNGEON), [91] = Kind(RAID),
     }
     for i = 1, #ASKED do lines[i] = kinds[ASKED[i]].words end
-    -- a learned place goes by its own kind's words: a class or a profession trainer's; a guild vault never by "bank"
+    -- A class trainer and a profession trainer (`p`) answer to different words. A guild bank's
+    -- words leave out "bank", so that for this text the banks come first.
     trainer[""], trainer.p = Find.Fold(class .. " " .. T.FIND_WORDS_TRAINER), Find.Fold(prof .. " " .. T.FIND_WORDS_TRAINER)
     kinds[10].words = Find.Fold(T.FIND_WORDS_GUILDBANK)
     repairWord = Find.Fold(MINIMAP_TRACKING_REPAIR or "")
@@ -74,10 +76,10 @@ local function Words()
     return true
 end
 
--- The texts, from the box's file: the learner may ask its words before the box first opens (Names).
+-- The box's file hands these over at load: `Seen` may call `Names` before the box first opens.
 function M.Texts(texts) T = texts end
--- L6, L7 (Seen): the kind of ASKED's whose longest phrase is a whole run of the text's folded words, the first of a
--- tie; for a trainer, whether the text holds a word of the profession trainers' that the class trainers' lack.
+-- For `Seen`: the kind with the longest phrase that the text contains. For a trainer, the second
+-- value says whether it is a profession's, which a word tells that class trainers do not have.
 function M.Names(text)
     if not (text and (kinds or T and Words())) then return end
     local folded, best, len, prof = " " .. Find.Fold(text) .. " ", nil, 0, false
@@ -92,7 +94,7 @@ function M.Names(text)
     return best, prof and true or false
 end
 
--- H2's climb: the first of a map and its parents, four steps at most, that an entry has as its zone.
+-- The map itself, or its nearest parent, that some entry has as its zone.
 local function Climb(id)
     for _ = 0, 4 do
         if not id or id == 0 then return false end
@@ -103,9 +105,8 @@ local function Climb(id)
     return false
 end
 
--- M4: every place as one entry, the gazetteer's records first, then the network's own places, each in the zone
--- the gazetteer gives it, then the learned ones (7.3). The network's and the learned are named by the client, so
--- they pause four times as often.
+-- The gazetteer's records come first, as `nG` expects. The client names and places all the others,
+-- which takes longer, so those pause four times as often.
 local function Build(pause)
     local G, Net, U, C, UNIT = ns.Gazetteer, ns.Net, Bytes.U, Bytes.C, Find.UNIT
     local S, E = Net.S, Net.EntranceCount
@@ -130,7 +131,7 @@ local function Build(pause)
             words = Find.Fold((Area(where) or "") .. " " .. (Map(z) or ""))
             areaLine[where * 1e6 + z] = words
         end
-        -- a room the files only suggest (flag 1) yields its row to another source at the files' rank (K6)
+        -- Flag 1: the client's files only suggest this service, so a surer source takes its row.
         Find.Add(id > 0 and Area(id) or own > 0 and G.names[own] or kinds[kind].place or "", kinds[kind].words, words, kind,
             (mf - mf % 8) / 8, C(s, o + 2), C(s, o + 5), U(s, o + 19, 1) + 128, z, mf % 8 == 1)
         if k % UNIT == 0 then pause() end
@@ -171,8 +172,8 @@ local function Build(pause)
         local m, x, y = Net.Anchor(a)
         Add(T.FIND_TRAM, 89, a, m, x, y, 0, Name(a), a)
     end
-    -- a learned place, then a record of the shipped list (a trainer; a keeper, which has no title): its title then its
-    -- kind's words (a trainer's class, a merchant's repair); src its title for line 2. Rank 0 a window, 1 a guard's point, 2 the list (q -1), 3 a sighting.
+    -- For places learned in play, then for the shipped list (`q` -1). The source's rank counts in
+    -- steps of 64: 0 a window, 1 a guard's answer, 2 the list, 3 a mere sighting.
     local function Learned(kind, class, mark, faction, m, x, y, uiMap, q, title, name, where)
         local K, repair = kinds[kind], mark == "r"
         if not (K and Env.HasCompanion(m)) then return end
@@ -202,9 +203,8 @@ local function Put(kind, name, line, e, tier)
     return row
 end
 
--- A row's second line (B5): the kind's word, unless the name is the kind's place word (a learned place's own title,
--- unless a guard's point is named by it); the area, unless it is the name; then a sighting's note. A place the data gives no area is said by the zone the client names there, and
--- one that would say nothing (a city on its own map) by its continent.
+-- A row's second line: the kind, or a learned place's title, then the area, each left out where it
+-- would repeat the name. When nothing is left, as for a city, it names the continent.
 local function Join(a, b) return a and b and format(T.FIND_LINE, a, b) or a or b end
 local function Line(e)
     local name, kind, m, x, y, _, _, rank, _, z = Find.Entry(e)
@@ -228,14 +228,14 @@ local function Line(e)
     return Join(Join(word, area ~= name and area), note) or Env.LandmassName(m) or ""
 end
 
--- H2: the player's zone.
 local function Zone(uiMap)
     if uiMap ~= zoneMap then zoneMap, zone = uiMap, Climb(uiMap) end
     return zone
 end
 
--- H1: a text that asks for a service none of which stands in the player's zone gets a first row that says so. A
--- trainer is the class's the text names, or the player's own for the class trainers' words alone; true: neither.
+-- Adds a first row when the player's zone lacks the service that the text asks for. "Trainer" alone
+-- means the player's own class. Returns true when the text asks for a trainer that this row cannot
+-- speak of, such as a profession's.
 local function Status()
     local i, class, repair = Find.Kind(text, lines, classWord, repairWord)
     local kind = i and ASKED[i] or repair and 5
@@ -243,7 +243,7 @@ local function Status()
     repair = repair and kind == 5
     if kind == 7 and not class and ctx.class > 0 and Find.Only(text, " " .. trainer[""] .. " ") then class = ctx.class end
     if kind == 7 and not class then return true end
-    -- H2: with no zone (an instance, a deck) the landmass stands in, when the client can name it
+    -- Without a zone, as in an instance or on a deck, the whole landmass counts.
     local z, now = Zone(Env.now.uiMap), Env.now
     local land = not z and now.landmass and Env.LandmassName(now.landmass)
     local here, anywhere = Find.Has(kind, kind == 7 and class or nil, repair, z or nil, ctx.faction or nil,
@@ -253,8 +253,8 @@ local function Status()
         or kinds[kind].word, anywhere and format(T.FIND_NONE_HERE, z and zoneName[z] or land) or T.FIND_NONE)
 end
 
--- K9: once every row of the first row's tier has its plan, those rows go in the order of their planned times, a
--- row with no way last; once a list.
+-- Puts the rows of the best tier in the order of their planned times, once per list, when every one
+-- of them has its time. `secs` is nil until then, and false where no way leads.
 local function Order()
     local a = rows.n > 0 and rows[1].kind == "status" and 2 or 1
     local first = a <= rows.n and rows[a]
@@ -287,7 +287,6 @@ local function MakeRows()
     Order()
 end
 
--- B8: where a row leads, as a map position: on its zone's map, else on the map the client names there.
 local function Dest(e)
     local _, _, m, x, y, _, _, _, _, z = Find.Entry(e)
     local mx, my
@@ -300,7 +299,7 @@ local function Dest(e)
 end
 local function StopOf(e) local kind, a = select(2, Find.Entry(e)), src[e - nG]; return kind == 6 and type(a) == "number" and a end
 
--- K9: the listed rows that have no figure yet are planned once the text has rested and the estimates are in.
+-- The listed rows that still need a planned time. An estimate only sorts rows and is never shown.
 local function List()
     local n = 0
     for i = 1, rows.n do
@@ -308,8 +307,8 @@ local function List()
         if row.kind == "place" and row.secs == nil then
             n = n + 1
             local _, kind, m, x, y = Find.Entry(row.e)      -- an instance's row as its entrance, a flight master's as its stop (B8)
-            proof.e[n], proof.mass[n], proof.x[n], proof.y[n], proof.uiMap[n], proof.kind[n], proof.ref[n] = row.e, m, x, y,
-                Dest(row.e) or 0, (kind == 90 or kind == 91) and "entrance" or StopOf(row.e) and "stop" or "point", StopOf(row.e) or 0
+            proof.e[n], proof.mass[n], proof.x[n], proof.y[n], proof.kind[n], proof.ref[n] = row.e, m, x, y,
+                (kind == 90 or kind == 91) and "entrance" or StopOf(row.e) and "stop" or "point", StopOf(row.e) or 0
         end
     end
     proof.n = n
@@ -343,7 +342,7 @@ local function Query()
     again = true
     if not job then job = ns.Work.Start("find", Run, false, OnFind) end
 end
--- K8: the estimates of every entry, from where the player stands; the text is then listed again.
+-- Copied, because `out` is the Solver's own array, which the next estimate overwrites.
 local function OnFigures(what, out)
     figWant, tries = false, 0
     if what ~= "estimates" then return end
@@ -362,8 +361,6 @@ Run = function(_, pause, emit)
     emit("rows")
 end
 
--- Where the player stands, for the order before the estimates; the estimates are asked again when they are old
--- or from elsewhere (K8), and what was planned from there is forgotten with them.
 local function Here()
     local env = Env.Read()
     local away = Request.Away(env)
@@ -401,7 +398,7 @@ function M.Close()
     Find.Reset()
 end
 
--- Enter and clicks must stop choosing old results before the next frame runs the search.
+-- The old rows go at once: Enter or a click before the next frame must not choose one of them.
 function M.Type(new)
     if not open or new == text then return end
     text, rested, rest, proofWant, tries, rows.n = new, false, M.REST, false, 0, 0
@@ -413,7 +410,6 @@ function M.Type(new)
     if figWant then Lead.Chores(env) end
 end
 
--- From the open box's OnUpdate: the rest after the last keystroke.
 function M.Tick(elapsed)
     if not rest then return end
     rest = rest - elapsed
@@ -423,7 +419,6 @@ function M.Tick(elapsed)
     end
 end
 
--- B8: a trip of the player's own to row i's place; false and the Driver's reason when it is refused.
 function M.Choose(i)
     local row = i <= rows.n and rows[i]
     if not row or row.kind ~= "place" then return false end
@@ -435,8 +430,8 @@ function M.Choose(i)
     return ns.Driver.Go(StopOf(row.e) and "stop" or "point", StopOf(row.e) or 0, uiMap, mx, my, name, "hand")
 end
 
--- The two needs. A chore a plan cancelled is started again; one that keeps ending with nothing said (an error in
--- it) is given up after TRIES starts, until the next keystroke.
+-- `Lead` asks these whenever no job runs, so one that a plan cancelled starts again. One that fails
+-- each time would start for ever, hence `TRIES`.
 Lead.Need(function(env)
     if not (figWant and built) or tries >= M.TRIES then return end
     figAt, figX, figY, tries = env.now, env.x, env.y, tries + 1

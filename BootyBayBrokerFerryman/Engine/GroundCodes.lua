@@ -1,11 +1,11 @@
 local ADDON, ns = ...
 
--- The walking data of tools/terrain/FORMAT.md (format 3) read in place: a landmass's header, its code tables, a
--- bit cursor and the cache of decoded clusters that every search and both landmasses share.
+-- Reads the walking data (byte layout: tools/terrain/FORMAT.md) and keeps the decoded clusters in
+-- one cache that every search shares.
 local C = {}
 ns.GroundCodes = C
 
-local byte, char, concat, floor, sqrt, min = string.byte, string.char, table.concat, math.floor, math.sqrt, math.min
+local byte, char, concat, floor, min = string.byte, string.char, table.concat, math.floor, math.min
 local P2 = {}
 for i = 0, 52 do P2[i] = 2 ^ i end
 local PS, NONE16, NONE24, KKM = 1024, 65535, 16777215, 144
@@ -18,8 +18,8 @@ local function bitsFor(n)
 end
 C.bitsFor = bitsFor
 
--- The cursor: a stream and a bit position. A reader that decodes a cluster between two reads sets it again;
--- bp is read before a call in the same expression, so a read and a skip are two statements.
+-- One cursor serves all reads, so set it again with `at` after a call that may decode a cluster. A
+-- read and a skip are two statements, because Lua loads `bp` before the call that moves it.
 local bs, bp = "", 0
 local function at(s, pos) bs, bp = s, pos end
 local function skip(n) bp = bp + n end
@@ -40,8 +40,8 @@ local function rg()
     for _ = 1, z do v = v * 2 + rb(1) end
     return v
 end
--- one symbol of canonical code t (codes are read most significant bit first); codes of at most 8 bits through
--- t.fast, two bytes an entry indexed by the next 8 bits: symbol, length (0: a longer code)
+-- Reads one symbol of the canonical Huffman code `t`, most significant bit first. `t.fast` has two
+-- bytes for each value of the next 8 bits: the symbol and its length (0: a longer code).
 local function rh(t)
     local off = bp % 8
     local a, b = byte(bs, (bp - off) / 8 + 1, (bp - off) / 8 + 2)
@@ -63,7 +63,7 @@ end
 C.at, C.skip, C.rb, C.rg, C.rh = at, skip, rb, rg, rh
 function C.pos() return bp end
 
--- One scratch array per landmass. Freeze the symbol prefix before reusing it for the fast lookup.
+-- The table `rh` reads. `scratch` holds the symbols first and the fast entries after.
 local function huffTable(lengths, offset, width, scratch)
     local count, n, max = {}, 0, 0
     for len = 1, 15 do count[len] = 0 end
@@ -99,13 +99,14 @@ local function tables(str, n, scratch)
     return t
 end
 
--- A landmass: the header, the code tables, the anchors. key tells its clusters apart in the shared cache.
+-- `G`: fine cells along a grid cell; `K`: grid cells along a cluster. u counts fine cells south of
+-- `x0`, v east of `y0`. `key` tells the two landmasses' clusters apart in the cache.
 function C.New(d, key)
     local L = { d = d, key = key * 8192, G = d.G, K = d.K, KK = d.K * d.K, CL = d.G * d.K, cell = d.cell,
         x0 = d.x0, y0 = d.y0, pb = bitsFor(d.G), qb = bitsFor(d.K * d.K), N = d.nodeCount, SF = d.swimFactor,
         cRows = d.clusterRows, cCols = d.clusterCols, anchorNode = {}, nodeAnchor = {}, onIndex = {}, nOn = 0,
         factor = {}, step = {}, risky = {}, piece = {} }
-    -- slots keep bit offsets below 2^23 beside other fields
+    -- The cache packs these beside other fields: fewer than 1,024 pieces, bit offsets below 2^23.
     assert(L.KK <= KKM and d.maxPieces < PS and #d.blocks * 8 < P2[23], "Ferryman: walking.cluster")
     for a = 1, d.anchorCount do
         local x1, x2 = byte(d.anchors, (a - 1) * 5 + 1, (a - 1) * 5 + 2)
@@ -122,7 +123,8 @@ function C.New(d, key)
     return L
 end
 
--- node record: row, col (fine cell of the A side), owner, B component (nil), local index there, side, pa, pb
+-- The A side's row, column and component; the B side's component (nil: an anchor) and the index in
+-- it; `side`; the indices in their cells of the pieces under A and B.
 local function nodeRec(L, i)
     local r1, r2, c1, c2, o1, o2, b1, b2, ib, s1, s2 = byte(L.d.nodes, i * 11 + 1, i * 11 + 11)
     local cb = b1 + b2 * 256
@@ -137,9 +139,8 @@ local function otherSide(side, row, col)
     elseif side == 4 then return row + 1, col - 1 end
     return row, col
 end
-C.otherSide = otherSide
 
--- the index record of cluster cl: block offset (nil: no ground), record number (nil: outside its row's span)
+-- The block offset (nil: no ground) and the record number (nil: none) of cluster `cl`.
 local function clusterRec(L, cl)
     local cc = cl % L.cCols
     local cr = (cl - cc) / L.cCols
@@ -159,21 +160,21 @@ local function nodesOf(L, cl)
     return a1 + a2 * 256, b1 + b2 * 256
 end
 
--- context of an edge code (nb false: the other cell lies in another cluster)
+-- `nb` is false when the other cell lies in another cluster.
 local function edgeContext(na, nb)
     if not nb then return na == 1 and 2 or 3 end
     return (na == 1 and nb == 1) and 0 or 1
 end
 C.edgeContext = edgeContext
 
----------------------------------------------------------------------------------------------------------------
--- The cache. Slot sl holds a cluster: per cell (index sl * 144 + q + 1) its first piece * 64 + count (-1: no
--- ground), where its south and east edge codes start, its raster (and, from 2^23 up, where its split portals
--- start); per piece its attributes and its portals once listed; the node sides on its pieces. Decoding stops
--- after the pieces (enough to locate); finish reads the rest when a portal or a node is asked for. Both go in
--- steps of C.STEP cells and keep their progress in the slot, so any caller carries on where another stopped.
+-- The cluster cache. Cell q of slot sl stands at index sl * 144 + q + 1. --------------------------
+-- - `cInfo`: its first piece * 64 + its piece count, or -1 where it has no ground
+-- - `cEdge`: 2^23 * (its south edge code's first bit + 1) + its east one's first bit + 1 (0: none)
+-- - `cRas`: its raster's first bit + 2^23 * (its split portals' first bit + 1)
+-- `decode` stops after the pieces, enough to locate; `finish` reads the rest. Progress stays in the
+-- slot, so any caller carries on where another stopped.
 local cInfo, cEdge, cRas = {}, {}, {}
-local slotKey, slotUse, slotEnd, slotN, slotCorner, slotMass = {}, {}, {}, {}, {}, {}
+local slotKey, slotUse, slotEnd, slotN, slotCorner = {}, {}, {}, {}, {}
 local slotStep, slotPos, slotP, slotKind, slotFin, slotFpos = {}, {}, {}, {}, {}, {}
 local pAttr, snNode, snPiece, pStart, pList, pCount = {}, {}, {}, {}, {}, {}
 local clock, lastKey, lastSl, made, index, DONE = 0, -1, -1, false, {}, 1e9
@@ -181,9 +182,9 @@ C.cInfo, C.cEdge, C.cRas, C.slotCorner, C.slotN = cInfo, cEdge, cRas, slotCorner
 C.pAttr, C.snNode, C.snPiece, C.pStart, C.pList, C.pCount = pAttr, snNode, snPiece, pStart, pList, pCount
 C.decodes, C.work, C.pause, C.left, C.STEP, C.CHUNK, C.BUSY = 0, 0, nil, nil, 16, 4, ns.Ground.BUSY
 
--- Counts n units of work (a grid settle or a portal list is one, a step of decoding two). Inside a job the frame
--- is given back every CHUNK of them. A bounded call (C.left)
--- stops with C.BUSY once it has spent its units; a step is never cut, so the next call carries on after it.
+-- A grid settle or a portal list is one unit of work, a decoding step two. A job pauses every
+-- `CHUNK` units. A bounded call (`C.left` is set) stops with `C.BUSY`, always between two steps, so
+-- the next call carries on from there.
 local function spend(n)
     local left = C.left
     if left then
@@ -208,15 +209,13 @@ local function Make()
     end
 end
 
--- Forgets every decoded cluster of landmass L (its data is replaced), or of all.
-function C.Forget(L)
-    for sl = 0, made and C.SLOTS - 1 or -1 do
-        if not L or slotMass[sl] == L then slotKey[sl], slotUse[sl] = -1, 0 end
-    end
+-- For data attached anew: every decoded cluster belongs to the data before it.
+function C.Forget()
+    for sl = 0, made and C.SLOTS - 1 or -1 do slotKey[sl], slotUse[sl] = -1, 0 end
     lastKey = -1
 end
 
--- One step of decoding slot sl: every cell's piece count, or the pieces of the next C.STEP cells.
+-- One decoding step: every cell's piece count first, then the pieces of `C.STEP` cells at a time.
 local function step(L, sl)
     local KK, base, n = L.KK, sl * KKM, slotStep[sl]
     at(L.d.blocks, slotPos[sl])
@@ -257,7 +256,7 @@ local function step(L, sl)
     slotStep[sl], slotPos[sl] = n, bp
 end
 
--- The slot of cluster cl of landmass L, decoded up to its pieces when it was not held.
+-- The slot of `cl`, decoded up to its pieces. Starts over when a pause gave it to another cluster.
 local function decode(L, cl)
     local key = L.key + cl
     clock = clock + 1
@@ -275,7 +274,7 @@ local function decode(L, cl)
             if not clusterRec(L, cl) then return C.SLOTS end
             sl, C.decodes = old, C.decodes + 1
             if sl == lastSl then lastKey = -1 end
-            slotKey[sl], slotMass[sl] = key, L
+            slotKey[sl] = key
             local base = sl * KKM
             for q = 1, L.KK do cInfo[base + q], cEdge[base + q], cRas[base + q] = -1, 0, 0 end
             slotN[sl], slotCorner[sl], slotEnd[sl], pCount[sl], slotFin[sl] = -1, -1, -1, 0, 0
@@ -296,10 +295,9 @@ local function decode(L, cl)
 end
 C.decode = decode
 
--- One step of the rest of slot sl (cluster cl of L): where the edge codes of the next C.STEP cells start; then
--- the corner list and where each split cell's portals start; then the node sides on its pieces, from the clusters
--- that can hold them (its own A sides, the B sides from those north-west, north, north-east and west of it, and
--- from the east one: a south-west corner). Nothing here decodes another cluster.
+-- One step of the rest. A B side lies one step south, east, south-east or south-west of its A side,
+-- so nodes of five neighbouring clusters can stand here too. No cluster may be decoded meanwhile:
+-- that would move the cursor.
 local function finStep(L, sl, cl)
     local KK, K, G, CL, base, e = L.KK, L.K, L.G, L.CL, sl * KKM, slotFin[sl]
     if e == 0 then e, slotFpos[sl] = 1, slotEnd[sl] end
@@ -369,8 +367,7 @@ local function finStep(L, sl, cl)
     slotFin[sl], slotFpos[sl] = e, bp
 end
 
--- The rest of the slot of cluster cl, read in steps; the slot it is in when done (the one asked for unless it was
--- given up while a job paused).
+-- Use the slot it returns: a pause may have moved the cluster out of `sl`.
 local function finish(L, sl, cl)
     while slotEnd[sl] >= 0 and slotN[sl] < 0 do
         finStep(L, sl, cl)
@@ -381,13 +378,12 @@ local function finish(L, sl, cl)
 end
 C.finish = finish
 
--- slot of cluster (cluster row cr, column cc), decoded when needed; nil outside the grid
 function C.slotAt(L, cr, cc)
     if cr < 0 or cc < 0 or cr >= L.cRows or cc >= L.cCols then return nil end
     return decode(L, cr * L.cCols + cc)
 end
 
--- the cell (global grid row R, column C): slot, cell index, cluster, first piece (global), piece count
+-- The slot, cell index, cluster, first piece and piece count of grid cell (`R`, `Cc`), or nil.
 local function cellAt(L, R, Cc)
     local K = L.K
     local rr, rc = R % K, Cc % K
@@ -403,7 +399,8 @@ local function cellAt(L, R, Cc)
 end
 C.cellAt = cellAt
 
--- piece gid: kind, factor code, centre (-1: straight), cell index in its cluster
+-- Piece `gid`'s kind (0 land, 1 indoors, 2 swum, 3 swum indoors), factor code, centre (-1: walks go
+-- straight across) and cell index. A `gid` is its cluster * 1,024 + its index there.
 local function pieceAttr(L, gid)
     local i = gid % PS
     local a = pAttr[decode(L, (gid - i) / PS)][i + 1]
@@ -416,7 +413,6 @@ local function pieceAttr(L, gid)
 end
 C.pieceAttr = pieceAttr
 
--- the cell row and column of piece gid
 local function pieceCell(L, gid)
     local cl = (gid - gid % PS) / PS
     local _, _, _, q = pieceAttr(L, gid)
@@ -425,8 +421,7 @@ local function pieceCell(L, gid)
 end
 C.pieceCell = pieceCell
 
--- the point of node nd on its A side (b = 0) or B side (b = 1), fine coordinates (cell centre), and its cluster;
--- nothing is decoded
+-- The point and the cluster of side `b` (0: A, 1: B) of node `nd`. It decodes nothing.
 function C.nodeUV(L, nd, b)
     local row, col, _, _, _, side = nodeRec(L, nd)
     if b == 1 then row, col = otherSide(side, row, col) end
@@ -434,7 +429,7 @@ function C.nodeUV(L, nd, b)
     return row + 0.5, col + 0.5, cr * L.cCols + cc
 end
 
--- the point of node nd on its A side (b = 0) or B side (b = 1), fine coordinates (cell centre), and its piece
+-- The same point and the piece it stands on. This one decodes its cluster.
 function C.nodePoint(L, nd, b)
     local row, col, _, _, _, side, pa, pb = nodeRec(L, nd)
     local pi = pa

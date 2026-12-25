@@ -1,8 +1,7 @@
 local ADDON, ns = ...
 
--- The minimap button: LibDBIcon's, through another addon's copies of LibDataBroker and LibDBIcon when both are loaded
--- by the login (Ferryman ships neither), else Ferryman's own on the minimap's ring, made as the family's are. Nothing
--- of it runs at rest: a drag arms its one per-frame script, and a publish moves it only once, after the world's entry.
+-- The minimap button: LibDBIcon's when other addons have loaded LibDataBroker and LibDBIcon by the
+-- login (Ferryman ships neither), else one of Ferryman's own.
 local M = {}
 ns.MinimapButton = M
 
@@ -10,12 +9,12 @@ M.NAME = "FerrymanMinimapButton"
 M.ICON = "Interface\\AddOns\\" .. ADDON .. "\\Art\\MinimapIcon.tga"
 M.SIZE, M.LEVEL = 31, 8          -- LibDBIcon's button, and its absolute frame level
 M.MARGIN, M.RADIUS = 5, 80       -- the centre this far off the map's edge; the ring of a map that gives no width
--- The family's ground under the icon: the client's disc darkened to the window's colour.
+-- The client's disc, darkened to the window colour our addons share.
 M.DISC = { 0x1C / 255, 0x1D / 255, 0x20 / 255, 0.85 }
 -- The hover opens away from the near edges: in the top half downward, in a side third away from that side.
 M.TIP = { { "ANCHOR_BOTTOMRIGHT", "ANCHOR_BOTTOM", "ANCHOR_BOTTOMLEFT" }, { "ANCHOR_RIGHT", "ANCHOR_TOP", "ANCHOR_LEFT" } }
--- The quarters each name GetMinimapShape answers keeps round (bottom-right, bottom-left, top-right, top-left); any other
--- answer is round.
+-- Minimap addons publish the map's shape in `GetMinimapShape`. A 1 is a round quarter:
+-- bottom-right, bottom-left, top-right, top-left. Any other answer is round.
 M.SHAPES = { SQUARE = "0000", ["CORNER-TOPLEFT"] = "0001", ["CORNER-TOPRIGHT"] = "0010",
     ["CORNER-BOTTOMLEFT"] = "0100", ["CORNER-BOTTOMRIGHT"] = "1000", ["SIDE-LEFT"] = "0101", ["SIDE-RIGHT"] = "1010",
     ["SIDE-TOP"] = "0011", ["SIDE-BOTTOM"] = "1100", ["TRICORNER-TOPLEFT"] = "0111", ["TRICORNER-TOPRIGHT"] = "1011",
@@ -24,7 +23,7 @@ M.SHAPES = { SQUARE = "0000", ["CORNER-TOPLEFT"] = "0001", ["CORNER-TOPRIGHT"] =
 local cos, sin, rad, deg, atan2, abs, max, huge = math.cos, math.sin, math.rad, math.deg, math.atan2, math.abs, math.max,
     math.huge
 local T, Driver, FindBox = ns.T, ns.Driver, ns.FindBox
-local Secret = issecretvalue or function() return false end
+local Secret = issecretvalue
 
 local db                         -- FerrymanDB.minimap: LibDBIcon's db while it holds the button
 local lib, ring = false, false   -- LibDBIcon and its button, when the button is borrowed
@@ -74,8 +73,7 @@ local function Place()
     button:SetPoint("CENTER", Minimap, "CENTER", px, py)
 end
 
--- Where Ferryman put it: the map's child, its one point the map's centre at the offsets it set last. A collector or a
--- manager that took it keeps it.
+-- Whether the button is where Ferryman put it. One that a button collector took is left alone.
 local function Standing()
     if button:GetParent() ~= Minimap or button:GetNumPoints() ~= 1 then return false end
     local p, rel, rp, x, y = button:GetPoint(1)
@@ -102,7 +100,7 @@ local function Release()
     icon:SetVertexColor(r, g, b, a)
 end
 
--- The angle is saved once, at the drag's end. Also the button's OnHide: a frame hidden mid-drag may never hear it end.
+-- Also the button's `OnHide`: a frame hidden mid-drag may never be told that the drag ended.
 local function DragStop()
     Release()
     if not dragging then return end
@@ -120,7 +118,7 @@ local function Follow()
     Place()
 end
 
--- The ring's centre is taken from the grab, never asked of the map. Locked, or taken by another addon, it stays.
+-- The centre is worked out from the grab, so that a button caught off its middle does not jump.
 local function DragStart()
     local x, y = Cursor()
     if not x or Driver.Snapshot().options.minimapLock or not Standing() then return end
@@ -130,8 +128,8 @@ local function DragStart()
     button:SetScript("OnUpdate", Follow)
 end
 
--- The map's size changed, or its mask: placed again while it stands, on a mask only for another shape. The world's
--- entry asks as a mask does: a minimap addon may publish its shape after its mask or in a later login handler.
+-- `Masked` also runs once after the world is entered: a minimap addon may publish its shape after
+-- its mask, or in a later login handler.
 local function Resized() if not dragging and Standing() then Place() end end
 local function Masked() if not dragging and Shape() ~= laid and Standing() then Place() end end
 
@@ -144,7 +142,7 @@ local function Ring()
     return ring
 end
 
--- A drag would move it now: its drag script still there (a collector clears it), on the ring and unlocked.
+-- Whether a drag would move it: a button collector clears the drag script.
 local function CanDrag()
     if lib then
         local o = Ring()
@@ -153,7 +151,7 @@ local function CanDrag()
     return button:GetScript("OnDragStart") ~= nil and Standing() and not Driver.Snapshot().options.minimapLock
 end
 
--- The title, then what each click does; with the travel planner off both clicks open the options.
+-- With the planner off both clicks open the options.
 local function Lines(tip, drag)
     tip:AddLine(T.TIP_TITLE)
     if Driver.Snapshot().options.planner then tip:AddLine(T.TIP_LEFT, 1, 1, 1) end
@@ -161,7 +159,6 @@ local function Lines(tip, drag)
     if drag then tip:AddLine(T.TIP_DRAG, 1, 1, 1) end
 end
 
--- By where the owner stands on the screen, in the screen's units.
 local function Anchor(owner)
     local x, y = owner:GetCenter()
     local k, w, h = owner:GetEffectiveScale() / UIParent:GetEffectiveScale(), UIParent:GetWidth(), UIParent:GetHeight()
@@ -183,20 +180,18 @@ local function Leave()
     GameTooltip:Hide()
 end
 
--- The left button "Where to?", the right the options, as the compartment's entry; other buttons nothing.
 local function Click(_, mouse)
     if mouse == "LeftButton" or mouse == "RightButton" then Ferryman_Key(ADDON, mouse) end
 end
 
--- Under LibDBIcon and a broker bar alike the display anchors and shows; the drag's line only on LibDBIcon's button.
+-- LibDBIcon or a broker bar anchors and shows the tooltip. Only LibDBIcon's button can be dragged.
 local function Broker(tip)
     local ok, owner = pcall(tip.GetOwner, tip)
     local o = Ring()
     Lines(tip, ok and o and owner == o and CanDrag())
 end
 
--- The data object when another addon loaded LibDataBroker, and LibDBIcon's button for it when LibDBIcon too; true
--- when LibDBIcon holds the button. A name taken or a raise leaves Ferryman's own.
+-- True when LibDBIcon took the button. With LibDataBroker alone, broker bars get the data object.
 local function Borrow()
     local ldb = Library("LibDataBroker-1.1")
     if not ldb then return false end
@@ -216,8 +211,8 @@ local function Texture(layer, size, file, x, y)
     return tex
 end
 
--- 31 units on the ring, MEDIUM at level 8 whatever the map does: the client's disc, the icon and the tracking ring
--- where its circle lands, by the keys and files collectors and skins look for.
+-- Button collectors and skins look for these files and keys. Strata and level are fixed, so that
+-- the map's own do not move them.
 local function Native()
     local FILE = ns.Entry.FILE
     button = CreateFrame("Button", M.NAME, Minimap)
@@ -226,10 +221,10 @@ local function Native()
     button:SetFixedFrameStrata(true)
     button:SetFrameLevel(M.LEVEL)
     button:SetFixedFrameLevel(true)
-    button.disc = Texture("BACKGROUND", 20, FILE.back)
+    button.disc = Texture("BACKGROUND", 24, FILE.back)
     button.disc:SetVertexColor(M.DISC[1], M.DISC[2], M.DISC[3], M.DISC[4])
     button.icon = Texture("ARTWORK", 17, M.ICON)
-    button.ring = Texture("OVERLAY", 53, FILE.ring, 11, -12)
+    button.ring = Texture("OVERLAY", 53, FILE.ring, 9.5, -10)
     icon = button.icon
     button:SetHighlightTexture(FILE.glow, "ADD")
     button:EnableMouse(true)
@@ -249,9 +244,7 @@ local function Native()
     hooksecurefunc(Minimap, "SetMaskTexture", Masked)
 end
 
--- Its two options, acted on only when one of them changed: shown and hidden by Show and Hide alone, locked by the
--- drag's registration while it stands (a drag held ends there); LibDBIcon's own calls while it holds the button,
--- which write db as Ferryman does, the lock's only while that button is the map's.
+-- Locked and unlocked only on the map: an unlock would give a collected button its drag back.
 local function Apply(o)
     if o.minimapButton ~= shown then
         shown, db.hide = o.minimapButton, not o.minimapButton
@@ -272,48 +265,42 @@ local function Apply(o)
     end
 end
 
--- At the login: the options are the switches and db carries them to the library, which shows, hides and places its
--- button from db as it registers it.
+-- LibDBIcon reads `db` as it registers the button.
 local function Build(o)
     db = ns.Ledger.Minimap()
     db.hide, db.lock = not o.minimapButton, o.minimapLock
     if Borrow() then
         shown, locked = o.minimapButton, false
-    elseif type(Minimap) == "table" then
+    else
         Native()
         shown, locked = true, false
-    else
-        shown, locked = o.minimapButton, o.minimapLock
     end
     Apply(o)
 end
 
--- From Entry, at every publish: those of the options build it at the login and apply them after; the first after the
--- world's entry looks at the map's shape once.
 function M.OnChange(snapshot, what)
     local o = snapshot.options
     if what == "option" and next(o) then
-        if not db then Build(o) elseif lib or button then Apply(o) end
+        if not db then Build(o) else Apply(o) end
     end
     if entered or not Driver.entered then return end
     entered = true
     if button then Masked() end
 end
 
--- "Reset positions": back where it starts, at once while it stands (LibDBIcon places its button again as it shows it,
--- so only while it is on the map).
+-- LibDBIcon places its button again when it shows it.
 function M.Reset()
     if not db then return end
     db.minimapPos = ns.Ledger.ANGLE
     if lib then
         local o = Ring()
         if not db.hide and o and o:GetParent() == Minimap then pcall(lib.Show, lib, ADDON) end
-    elseif button then
+    else
         angle = db.minimapPos
         if not dragging and Standing() then Place() end
     end
 end
 
--- The compartment's entry: the button's hover, without the drag's line.
+-- Named in the TOC, for the addon compartment's entry.
 function Ferryman_KeyEnter(_, row) Hover(row or UIParent, false) end
 function Ferryman_KeyLeave() GameTooltip:Hide() end

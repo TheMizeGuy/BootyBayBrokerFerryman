@@ -1,9 +1,8 @@
 local ADDON, ns = ...
 
--- Marks (INTERFACES 5.6, decision 136): places another addon hands over in named sets, drawn on the world map
--- (Frames/MapMarks.lua) and the minimap (Frames/MiniMarks.lua), never part of a trip. A call is taken at once and
--- applied on the next frame; nothing is saved. A set keeps its marks as its map's landmass yards, listed cell by cell
--- in CELL-yard cells so the minimap reads only the cells near the player.
+-- Places that other addons hand over in named sets, for `MapMarks` and `MiniMarks` to draw. A call
+-- is taken at once and drawn from the next frame on. A set lists its marks by cells of `CELL`
+-- yards, so that the minimap reads only those near the player.
 local M = {}
 ns.Marks = M
 
@@ -15,9 +14,8 @@ local Env, Lead = ns.Env, ns.Lead
 local TAKEN = { hand = true, pin = true, restore = true, corpse = true, guide = true }
 local WAKE = { zone = true, minimap = true, loadEnd = true }
 local WHOLE, LONG = 2 ^ 31 - 1, ("[^\128-\191][\128-\191]*"):rep(M.LABEL + 1)
-local Secret = issecretvalue or function() return false end
--- Taken: by source { n = sets, marks = count, [1..n] = sets }, and the sources in the order first taken. Applied: the
--- sets by map and by landmass, each a list with n.
+local Secret = issecretvalue
+-- `sources` and `order` hold what was taken, `byMap` and `byLand` what is drawn.
 local sources, order, byMap, byLand, keys = {}, {}, {}, {}, {}      -- keys: a mark's cell while its set is built
 local queued = false
 
@@ -25,13 +23,14 @@ local function Cell(i, j) return (i + 4096) * 8192 + j + 4096 end
 local function Key(x, y) return Cell(floor(x / M.CELL), floor(y / M.CELL)) end
 M.Cell = Cell
 
--- A label: 1 to LABEL characters (UTF-8), with no control character and no escape sequence.
+-- A label is shown as it was given, so it may hold no control character and no `|`, which starts an
+-- escape sequence in the client's texts.
 local function Plain(s)
     return type(s) == "string" and s ~= "" and #s <= 4 * M.LABEL and not s:find("[%z\1-\31\127|]")
         and not s:find(LONG)
 end
--- Points: a plain array of 0 to 2 * POINTS numbers from 0 to 1, an even count and no hole, read raw; one that raises
--- (a secret value in it) is refused.
+-- Called under `pcall`, because a secret value among the points raises. Counting the pairs against
+-- `#p` finds holes and other keys.
 local function Judge(p)
     local n, count = #p, 0
     if n > 2 * M.POINTS or n % 2 == 1 then return false end
@@ -54,7 +53,6 @@ local function Trim(by)
         if list.n == 0 then by[k] = nil else for i = list.n + 1, #list do list[i] = nil end end
     end
 end
--- The sets taken become the sets applied, each stamped with the rev it is applied at.
 local function Apply()
     queued = false
     for _, list in pairs(byMap) do list.n = 0 end
@@ -86,7 +84,7 @@ local function Drop(name)
     sources[name] = nil
     for i = 1, #order do if order[i] == name then remove(order, i) break end end
 end
--- The same places as the set holds, by the arithmetic that made them.
+-- Repeats the arithmetic of `Build` exactly, so that the same places compare as equal.
 local function Same(set, p, n)
     if set.n ~= n then return false end
     local x, y, top, left, dx, dy = set.x, set.y, set.top, set.left, set.bottom - set.top, set.right - set.left
@@ -96,9 +94,8 @@ local function Same(set, p, n)
     return true
 end
 local function Less(a, b) return keys[a] < keys[b] end
--- A set's yards and box, ord its marks sorted by cell, and its cells: ck[1..c] their keys rising, cf[i] the place in
--- ord of cell i's first mark (the next cell's first, or n + 1, ends it). Arrays are reused: a set made again
--- allocates nothing.
+-- `ord`: the marks sorted by cell. `ck`: the keys of the cells, rising. `cf[i]`: where in `ord`
+-- cell `i` begins. `x0` to `y1`: the box round all marks. A set made again reuses its arrays.
 local function Build(set, p, n, m, top, left, bottom, right)
     local x, y, ord, ck, cf = set.x, set.y, set.ord, set.ck, set.cf
     local dx, dy, x0, x1, y0, y1 = bottom - top, right - left, huge, -huge, huge, -huge
@@ -120,8 +117,7 @@ local function Build(set, p, n, m, top, left, bottom, right)
     set.x0, set.x1, set.y0, set.y1 = x0, x1, y0, y1
 end
 
--- Ferryman.Marks: true when taken, the change applied on the next frame; false, changing nothing, otherwise. Every
--- argument is judged before any client call. An empty table takes that set away; the same places again change nothing.
+-- `Ferryman.Marks`. An empty table takes the set away. False means that nothing was changed.
 function M.Set(uiMapID, points, source, label)
     if Secret(uiMapID) or Secret(points) or Secret(source) or Secret(label) then return false end
     if not (type(uiMapID) == "number" and uiMapID >= 1 and uiMapID <= WHOLE and uiMapID % 1 == 0
@@ -157,7 +153,7 @@ function M.Set(uiMapID, points, source, label)
         src.n = src.n + 1
         src[src.n] = set
     elseif old.at == M.rev then
-        -- Applied: the maps draw it until the next frame, so the places go to its spare record, the one it replaced.
+        -- The maps draw this set until the next frame, so the new places go into its spare record.
         set = old.spare or { uiMap = uiMapID, label = label, n = 0, c = 0, x = {}, y = {}, ord = {}, ck = {}, cf = {} }
         set.spare, old.spare, src[i] = old, nil, set
     end
@@ -167,7 +163,6 @@ function M.Set(uiMapID, points, source, label)
     return true
 end
 
--- Ferryman.MarksStop: every set of that source goes, on the next frame; true when it held any.
 function M.Stop(source)
     if Secret(source) or type(source) ~= "string" or not sources[source] then return false end
     Drop(source)
@@ -175,10 +170,9 @@ function M.Stop(source)
     return true
 end
 
--- The sets applied on a map and on a landmass (lists with n), or nil.
 function M.OnMap(uiMap) return byMap[uiMap] end
 function M.Land(landmass) return byLand[landmass] end
--- Whether the player's map, or a map of zone type or finer above it, holds a set applied.
+-- Looks at the map and those above it, up to a zone (`mapType` 3).
 function M.Here(uiMap)
     local info = uiMap and C_Map.GetMapInfo(uiMap)
     while info and (info.mapType or 0) >= 3 do
@@ -187,6 +181,6 @@ function M.Here(uiMap)
     end
     return false
 end
--- A fact that can change what the minimap shows (the player's map, the zoom, a landmass) is published while a set is
--- applied (Driver.Fact).
+-- With no trip no tick runs, so this is how the minimap's marks hear of a new zone, zoom or
+-- landmass.
 function M.Fact(fact) if M.held > 0 and WAKE[fact] then Lead.Mark("tick") end end

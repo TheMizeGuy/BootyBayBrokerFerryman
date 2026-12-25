@@ -1,14 +1,13 @@
 local ADDON, ns = ...
 
--- INTERFACES 4.5 over the walking data of tools/terrain/FORMAT.md (format 3, 4 or 5). A region is a piece. The parts:
--- GroundCodes (header, bit readers, the cluster cache), GroundPortals (portals, locate), GroundGrid (the grid
--- search and funnel), GroundSpread (the long-range spread), GroundTrail (measures, points, the anchor table),
--- GroundWalks (the drawn walks of formats 4 and 5).
+-- The walking data: where a point stands, how long a walk is and where it leads. This is the only
+-- one of the `Ground` files that others may call. `tools/terrain/FORMAT.md` describes the data;
+-- what callers know as a region is one of its pieces.
 local M = {}
 ns.Ground = M
 
 local floor, sqrt, max, min, huge = math.floor, math.sqrt, math.max, math.min, math.huge
-M.SNAP, M.FAR_SNAP, M.LEVEL_MARGIN, M.CANDIDATES, M.ANCHOR_NEAR, M.SHORE = 50, 500, 6, 4, 40, 1000
+M.FAR_SNAP, M.ANCHOR_NEAR, M.SHORE = 500, 40, 1000
 M.settled, M.found = 0, {}
 
 local C, P, Gr, Sp, Tr
@@ -24,19 +23,19 @@ function M.Price(cost, land, inside, swim, risk)
     return real, real + (cost.factor - 1) * risk / cost.vLand
 end
 
--- Takes landmass m's table from the data given to Attach once it is there: true, or false and why its anchor
--- table cannot be used (it is then attached without one).
+-- Attaches a landmass's data. False and a reason when it does not fit this network, and then
+-- nothing is attached. False alone when there is none yet.
 function M.Load(m)
     if mass[m] then return true end
     local d = data and data[m]
     if type(d) ~= "table" then return false end
-    if (d.format ~= 3 and d.format ~= 4 and d.format ~= 5) or d.map ~= m then return false, "Ferryman: walking.format:" .. m end
+    if d.format ~= 5 or d.map ~= m then return false, "Ferryman: walking.format:" .. m end
     local L = C.New(d, m == 0 and 0 or 1)
     L.id = m
     local ok, err = d.anchorCount == anchorN and d.netBuild == build, nil
     if not ok then err = "Ferryman: walking.network:" .. m end
-    -- every anchor the data places stands near the point the network gives it, which walks are floored at (4.5,
-    -- guarantee 10)
+    -- The data and the network have to agree on where each anchor stands, because no walk may come
+    -- out shorter than the straight line to the network's point.
     local Net, ax, ay = ns.Net, {}, {}
     for a = 1, Net and Net.A and anchorN or 0 do
         local nd, x, y = L.anchorNode[a], nil, nil
@@ -50,19 +49,15 @@ function M.Load(m)
             ok, err = false, "Ferryman: walking.anchor:" .. m .. ":" .. a
         end
     end
-    -- an anchor table built for another network would hand the spreads wrong anchors: such data is not attached
+    -- Data built for another network would give every spread the wrong anchors.
     if not ok then return false, err end
     L.ax, L.ay = ax, ay
-    if mass[m] then C.Forget(mass[m]) end      -- nil would forget the other landmass's clusters too
-    mass[m] = L
-    caps[m] = { split = true, inside = true, risk = true, heights = false, maps = false, indoors = true,
-        pairs = true, digest = d.digest }
+    mass[m], caps[m] = L, { risk = true, digest = d.digest }
     return true
 end
 
--- Keeps the table every landmass's data is (or will be) put in; attaches what is there now. useDrops changes
--- nothing: the shipped data is two-way.
-function M.Attach(walkData, anchors, netBuild, useDrops)
+-- Keeps `walkData`, because a landmass's data can arrive later.
+function M.Attach(walkData, anchors, netBuild)
     Parts()
     data, anchorN, build = walkData, anchors, netBuild
     C.Forget()
@@ -82,12 +77,11 @@ local function Mass(landmass)
     return mass[landmass] or error("Ferryman: walking.landmass:" .. tostring(landmass), 3)
 end
 
--- A call that is not a search decodes with the pause it is given (none: it never pauses) and leaves the pause
--- of a search it interrupts as it was. While a bound is set (M.Bound, the client's calls from outside a job)
--- decoding stops with error(M.BUSY) once it has gone past that many steps; the next call carries on (16.7).
+-- Outside a job a call may decode only `BOUND` steps and then raises `BUSY`; the next call carries
+-- on. `held` keeps the pause of the job that such a call interrupts.
 M.BOUND, M.BUSY = 5, "Ferryman: walking.busy"
 local held = nil
--- Bound(nil) answers the units the bound had left (below 0 after BUSY)
+-- `Bound(nil)` lifts the bound and returns the steps left, below 0 after `BUSY`.
 function M.Bound(steps)
     local left = C.left
     if steps then held, C.pause = C.pause, nil else C.pause = held end
@@ -102,7 +96,7 @@ local function Run(pause, fn, a, b, c, d, e, f, g, h)
     return r1, r2, r3, r4
 end
 
-function M.Locate(landmass, x, y, uiMap, indoors, prev, prevX, prevY, pause)
+function M.Locate(landmass, x, y, indoors, prev, prevX, prevY, pause)
     if x ~= x or y ~= y then return 0, huge, 0 end      -- NaN: no place
     local n, snap, own, sure = Run(pause, P.Locate, Mass(landmass), x, y, indoors, prev, prevX, prevY, M.found)
     return n, n > 0 and snap or huge, own, sure
@@ -111,24 +105,26 @@ end
 function M.Near(landmass, r1, r2) return Run(nil, P.Near, Mass(landmass), r1, r2) end
 function M.Indoors(landmass, r, pause) return Run(pause, C.pieceAttr, Mass(landmass), r) % 2 == 1 end
 
+-- An anchor's piece, then the spot on it that the data's walks begin and end at. The network's own
+-- point of a dock can lie in the water, up to `ANCHOR_NEAR` yards from it.
 local function anchorRegion(a)
     for _, L in pairs(mass) do
         if L.anchorNode[a] then
-            local _, _, piece = Sp.anchorPos(L, a, true)
-            return piece
+            local x, y, piece = Sp.anchorPos(L, a, true)
+            return piece, x, y
         end
     end
     return nil
 end
 function M.AnchorRegion(a, pause) return Run(pause, anchorRegion, a) end
 
--- Whether two points of a landmass are too far apart for a spread to try a direct grid walk between them.
+-- Whether two points are too far apart for a spread to try the direct walk between them.
 function M.Apart(landmass, x1, y1, x2, y2)
     local L, dx, dy = Mass(landmass), x1 - x2, y1 - y2
     return sqrt(dx * dx + dy * dy) > Sp.NEAR * L.CL * L.cell
 end
 
--- Whether a spread settled a node of the clusters regions[1..n] stand in: the only nodes their joins reach.
+-- Whether the spread settled a node in these regions' clusters: only from one can it reach them.
 local function touches(s, n, regions)
     local L = s.L
     for i = 1, n do
@@ -146,21 +142,20 @@ function M.Touches(s, n, regions) C.pause = s.pause; return touches(s, n, region
 
 function M.Pair(landmass, a, b, cost)
     local L = mass[landmass]
-    if not (L and caps[landmass].pairs) then return nil end
-    return Tr.Pair(L, a, b, cost)
+    if L then return Tr.Pair(L, a, b, cost) end
 end
 
--- Bit k of the numbers of t, 32 a number: whether it is set; with set, it is set now.
+-- Bit `k` of a set, packed 32 to a number. Returns whether it was set before; with `set` it is now.
 local function bit(t, k, set)
     local w, b = floor(k / 32), C.P2[k % 32]
     local on = (t[w] or 0) % (2 * b) >= b
     if set and not on then t[w] = (t[w] or 0) + b end
     return on
 end
--- Led ground: what a walk from some anchor reaches. Its nodes are found by one spread from every anchor, once for a
--- landmass's data (L.led, a bit a node); a piece is led when a walk inside its cluster joins it to such a node
--- (a piece leaves its cluster only through a node). reach: the led pieces of the clusters in done. ownS, ownAt: a
--- spread from a start no anchor leads to, and that start: its own ground counts with the led (Shore).
+-- Led ground is what a walk from some anchor reaches. `L.led` has a bit for each such node, and a
+-- piece is led when it joins one inside its cluster, its only way out. `reach` holds the led pieces
+-- of the clusters in `done`. `ownS` and `ownAt`: a spread from a start that no anchor leads to, and
+-- that start, whose ground then counts as led.
 local reach, done, queue, qn, ownS, ownAt = {}, {}, {}, 0, false, false
 local function Wipe()
     for k in pairs(reach) do reach[k] = nil end
@@ -189,8 +184,8 @@ local function spreadIn(L, cl)
     end
 end
 
--- The closest spot of the ground within maxYards: the nearest point of a sub-square some piece owns, a tenth of
--- a fine cell inside it. region, x, y, yards; nil when there is none. led: of led ground only.
+-- The nearest spot of ground as region, x, y and yards, or nil. The data names a piece for each
+-- sixteenth of a cell; the spot lies a tenth of a fine cell inside it. `led`: led ground only.
 local own16 = {}
 local function nearest(L, x, y, maxYards, led)
     local G, cell = L.G, L.cell
@@ -200,8 +195,9 @@ local function nearest(L, x, y, maxYards, led)
     for ring = 0, floor(maxYards / (cell * G)) + 1 do
         if best and (ring - 1) * G * cell > bd then break end
         for dR = -ring, ring do
-            -- a row of a ring is a stretch of its own, never counted by a bound (a look that keeps nothing would be refused at
-            -- every call), paused with its own pause and that pause put back: a call made meanwhile may have set another
+            -- Gives the frame back after each row. A bound does not count rows, because a look that
+            -- keeps nothing would be refused at every call. The pause is put back because a call
+            -- made meanwhile may have changed it.
             if led then C.spend(C.CHUNK) elseif pause and not C.left then C.work = 0; pause(); C.pause = pause end
             for dC = -ring, ring do
                 if max(dR, -dR, dC, -dC) == ring then
@@ -235,8 +231,8 @@ function M.Nearest(landmass, x, y, maxYards, pause)
     if x == x and y == y then return Run(pause, nearest, Mass(landmass), x, y, maxYards) end
 end
 
--- Whether the led nodes are known and none of regions[1..n] is led ground: no stop's walk leads there; and
--- whether some of them is not.
+-- Two answers: whether none of these regions is led ground, and whether some are not. Both are
+-- false until `L.led` is known.
 function M.Cut(landmass, n, regions, pause)
     local L, cut, some, was = mass[landmass], true, n == 0, C.pause
     if not (L and L.led) then return false, false end
@@ -252,13 +248,12 @@ function M.Cut(landmass, n, regions, pause)
     return cut, some
 end
 
----------------------------------------------------------------------------------------------------------------
--- Searches. A search object is GroundSpread's; the pause it was handed slices the grid work inside the calls.
+-- Searches. The object comes from `GroundSpread`; the pause it was given slices its work.
 function M.Acquire(pause)
     for i = 1, 2 do
         pool[i] = pool[i] or Sp.New()
         if not pool[i].busy then
-            -- held only once filled: a job dropped while it fills holds nothing
+            -- Busy only once it is filled: a job cancelled while it fills must not hold it.
             local big = 0
             for _, L in pairs(mass) do if L.N > big then big = L.N end end
             for _, L in pairs(mass) do if L.N == big then Sp.grow(pool[i], L, pause) end end
@@ -296,7 +291,7 @@ local function Fill(wp, n)
     end
     return n
 end
--- wp.raw: some line of the trail is still straight between two entrances of one cluster (wp.r, for Detail)
+-- `wp.raw`: some lines still run straight between two entrances. `wp.r` tells `Detail` which ones.
 local function Raw(wp, n, lines) wp.raw = lines > 0; return Fill(wp, n) end
 function M.Trail(s, id, wp)
     C.pause = s.pause
@@ -304,7 +299,7 @@ function M.Trail(s, id, wp)
     return Raw(wp, Tr.Trail(s, id, wp.x, wp.y, wp.r))
 end
 
--- Route, Refine, Detail, Survey and Shore share this object: one job runs at a time.
+-- Shared by `Route`, `Refine`, `Detail`, `Survey` and `Shore`: only one job may run at a time.
 local function Own(pause)
     own = own or Sp.New()
     own.pause, C.pause, C.fine = pause, pause, false
@@ -333,9 +328,9 @@ function M.Route(landmass, x1, y1, r1, x2, y2, r2, cost, wp, pause, limit)     -
     return Tr.Reached(s, 0)
 end
 
--- The nearest spot of led ground within M.SHORE of a point that stands on none: region, x, y, yards, swum (the
--- spot is water: what lies between is swum). nil when there is none, or when the point's own spot is led. start
--- (optional, on this landmass): where it stands on ground no anchor leads to, that ground counts as led.
+-- The nearest led ground to a point that is not on any: region, x, y, yards, and whether the way
+-- there is swum. Nil when there is none, or when the point is on led ground. With a `start` on
+-- ground that no anchor leads to, such as an island, that ground counts as led.
 function M.Shore(landmass, x, y, cost, pause, start)
     local L, was = mass[landmass], C.pause
     if not L then return nil end
@@ -365,19 +360,18 @@ function M.Shore(landmass, x, y, cost, pause, start)
     if piece and yards > 0 then return piece, x2, y2, yards, water end
 end
 
--- The walk between two points on known pieces of one cluster, following the ground inside it: its points in fine,
--- or nil when the two are not in one cluster or no walk inside it is found.
+-- Writes into `fine` the walk between two points of one cluster. Nil when they are in two clusters,
+-- or when no walk inside the cluster joins them. For the tests: what `Detail` puts in one line's place.
 function M.Refine(landmass, x1, y1, r1, x2, y2, r2, fine, pause)
     Own(pause)
     local n = Gr.refine(Mass(landmass), x1, y1, r1, x2, y2, r2, fine.x, fine.y)
     return n and Fill(fine, n)
 end
 
--- A trail as the ground walks it. Trail and Route draw a straight line between two entrances of one cluster and
--- leave what its ends stand on in wp.r (GroundTrail); here every such line becomes the walk between them, in place, all at
--- once when every walk is found (a line without a walk stays), and then once more with its entrances ahead of at.i
--- crossed straight (GroundTaut.Free), drawn() (optional) after each. at (optional): at.i, an index into wp, read when
--- the walk is written, moves with its point. Returns the points added; wp.raw is false from then on.
+-- `Trail` and `Route` draw straight lines between entrances. This puts the walk on the ground in
+-- their place, then straightens the way across the entrances, and calls `drawn` after each. `wp` is
+-- written only once everything is found, so a cancelled job leaves it whole. `at.i`, an index into
+-- `wp`, moves with its point.
 local fx, fy, fa, fd, fm, dx, dy, da, dd, dm, dn, tot, s1, s2 = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 local MX, MY, PA, PD, PM, ST, WK, RW = {}, {}, {}, {}, {}, {}, {}, {}
 local function Piece(L, e)
@@ -401,7 +395,9 @@ function M.Detail(landmass, wp, at, pause, drawn)
             dx[m], dy[m], da[m], dd[m], dm[m] = fx[q], fy[q], fa[q], fd[q], fm[q]
         end
     end
-    -- the walk in MX, MY, each point with what it stands on and the run-yards to it, for the entrances
+    -- For `Free`, by point: the pieces it is reached and left on (`PA`, `PD`), the run-yards from
+    -- its line's start (`PM`), whether a line starts there (`ST`), and whether the stretch after it
+    -- is walked (`WK`).
     local w, j = 0, 0
     for k = 1, n do
         local a, b = k > 1 and s2[k - 1], k < n and s1[k]

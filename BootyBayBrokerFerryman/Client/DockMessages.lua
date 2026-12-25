@@ -1,6 +1,7 @@
 local ADDON, ns = ...
 
--- Only a completed personal crossing can supply an answer. A report heard here never enters that slot.
+-- Asks guild and group members for zeppelin times, and answers them. An answer is only ever a ride
+-- that this player finished (`own`), never a report heard from someone else.
 local PREFIX = "BBBFerry1"
 local M = { Prefix = PREFIX }
 ns.DockMessages = M
@@ -25,7 +26,7 @@ local function Enabled(send)
     return On(o.planner) and On(o.arrivalTimes) and (not send or On(o.shareTimes))
 end
 
--- A compatibility check, never evidence of the sender's location or honesty.
+-- Equal for the same realm, builds, route and schedule. It proves nothing about the sender.
 local function Tag(s)
     local n = 0
     for i = 1, #s do n = (n * 131 + string.byte(s, i)) % 2147483647 end
@@ -79,7 +80,7 @@ local function Submit(text, channel, now)
     if now < blocked or not Allowed() then return false end
     local result = C_ChatInfo.SendAddonMessage(PREFIX, text, channel)
     if issecretvalue(result) then return false end
-    -- SendAddonMessageResult: enqueue success is 0. Both throttles and lockdown stop the entire prefix.
+    -- `Enum.SendAddonMessageResult`: 0 queued, 3 and 8 throttled, 11 addon messages locked down.
     if result == 3 or result == 8 or result == 11 then blocked = now + ASK_GAP end
     return result == 0
 end
@@ -140,7 +141,7 @@ local function Read(text, channel, sender, now, emit)
     end
     if heard[who] and seen <= heard[who].seen or not heard[who] and n >= LIMIT then return false end
     heard[who] = { seen = seen, expires = seen + stop.period }
-    -- Compare the original milliseconds, even when the rider's clock is slightly ahead.
+    -- The time as sent, not capped at `now` as below, because later reports are compared with it.
     if not stop.latest or last > stop.latest then stop.latest = last end
     emit(stop.v, stop.c, who, first / 1000 - ns.Net.Offset(stop.v, 3 - stop.c), min(now, seen), ns.Clock.PHASE_U0)
     return true

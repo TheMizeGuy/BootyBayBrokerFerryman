@@ -1,19 +1,19 @@
 local ADDON, ns = ...
 
--- What other addons beside Ferryman change of the maps and the gestures Ferryman shares with them (INTERFACES 5.1,
--- 11.4): another addon's stitched world map (the global OpenMapAPI, its calls feature-tested and guarded, a secret or
--- missing answer no answer), the mask another addon last gave the minimap, and Alt-click as Ferryman's own gesture.
+-- What other addons change about the maps and clicks that Ferryman shares with them: a stitched
+-- world map (the global `OpenMapAPI`), the minimap's mask and the modifier keys. A secret or
+-- missing answer counts as none.
 local M = {}
 ns.Others = M
 
 M.WORLD = 947           -- the world map, Azeroth: a stitched point there names no zone
 
-local Secret = issecretvalue or function() return false end
+local Secret = issecretvalue
 local function On(v) return not Secret(v) and v == true end
 local function Num(v) return not Secret(v) and type(v) == "number" and v == v and v > -math.huge and v < math.huge end
 local function Fraction(v) return Num(v) and v >= 0 and v <= 1 end
 
--- One call of the stitched map's, called with a dot; one it lacks, or that raises, answers nothing.
+-- The functions of `OpenMapAPI` take no self. One that is missing or raises answers nothing.
 local function Call(name, a, b, c) return OpenMapAPI[name](a, b, c) end
 local function Ask(name, a, b, c)
     if type(OpenMapAPI) ~= "table" then return end
@@ -21,8 +21,8 @@ local function Ask(name, a, b, c)
     if ok then return r1, r2 end
 end
 
--- The stitched map's own word that its view came or went (its registry, where it has one): the trip, the side trail,
--- the loop and the marks drawn again once; a secret or no boolean is no word. Without one, at the next map change.
+-- Where `OpenMapAPI` has callbacks, Ferryman's drawings on the world map are renewed when its
+-- stitched view comes or goes. Without them that waits for the next map change.
 local listening = false
 local function Redraw(mod)      -- a fault in one drawing keeps neither the other nor the sender from going on
     local ok, err = pcall(mod.Redraw)
@@ -40,15 +40,15 @@ local function Listen()
     end
 end
 
--- Whether another addon shows its stitched world map now; the first look to find its registry asks for its word.
+-- Subscribes at the first look that finds the callbacks, because that addon may load later.
 function M.Stitched()
     if not listening and type(OpenMapAPI) == "table" then pcall(Listen) end
     return On((Ask("IsStitched")))
 end
 
--- Where a click under the stitched map lands: nil while it is not stitched, or the stitched map cannot say where the
--- cursor stands, or the point lies on the host map or cannot be placed there (the host's own position stands); the
--- zone and its fractions when the point lies past the host or the host is the world map; false where no zone takes it.
+-- Where a click on the stitched map lands, as a zone and fractions. Past the edge of the `host` map
+-- its own cursor position is no use, because it stops at the border. Nil: take that position after
+-- all. False: no zone is there.
 function M.Cursor(host)
     if not M.Stitched() then return nil end
     local u, v = Ask("CursorPosition")
@@ -64,18 +64,18 @@ function M.Cursor(host)
     return false
 end
 
--- A point of a landmass on the stitched canvas, as fractions of the host's canvas (past 0 to 1 off the host), or nil.
+-- In fractions of the host map's canvas, so a point beyond its edge lies outside 0 to 1.
 function M.Canvas(landmass, x, y)
     local cx, cy = Ask("CanvasFromWorldPos", landmass, x, y)
     if Num(cx) and Num(cy) then return cx, cy end
 end
 
--- Alt-click is Ferryman's with no other modifier: with Shift or Control it is another addon's gesture.
+-- With Shift or Control held too, Alt-click is another addon's gesture.
 function M.Alt() return On(IsAltKeyDown()) and not On(IsShiftKeyDown()) and not On(IsControlKeyDown()) end
 
--- The minimap's mask as another addon or the client last set it after Ferryman loaded; Ferryman's folder loads
--- before the addons that reshape the minimap. The client's own round mask, which it sets by its atlas name at every
--- change of Rotate Minimap (UI/Blizzard_Minimap/Camelot/Minimap.lua:11), reads as no mask: the map is round again.
+-- The mask another addon gave the minimap. The hook goes in at load, before the addons that reshape
+-- the minimap. The client sets its own round mask (`M.ROUND`) at every change of Rotate Minimap,
+-- which means that the map is round again.
 M.ROUND = "ui-hud-minimap-frame-generic-mask"
 local mask = false
 if type(Minimap) == "table" and type(Minimap.SetMaskTexture) == "function" then
@@ -88,16 +88,13 @@ if type(Minimap) == "table" and type(Minimap.SetMaskTexture) == "function" then
         end
     end)
 end
--- The minimap's shape: the mask seen set (drawn to its square's corners), else whether the shape convention says
--- square.
+-- A mask's path or ID, else whether `GetMinimapShape` says that the minimap is square.
 function M.Shape() return mask or ns.Env.MinimapSquare() end
--- The mask of Ferryman's minimap frames for a shape Shape gave: the minimap's own, else Ferryman's round or square art.
 function M.Mask(shape, art)
     if type(shape) == "string" or type(shape) == "number" then return shape end
     return art .. (shape and "TrailMaskSquare.tga" or "TrailMask.tga")
 end
--- Puts that mask on a minimap frame's mask texture, clamped to black: a name the client knows as an atlas by its atlas,
--- anything else as a file.
+-- The client knows some masks as atlas names, which only `SetAtlas` takes.
 local CLAMP = "CLAMPTOBLACKADDITIVE"
 function M.Apply(tex, shape, art)
     if type(shape) == "string" and type(C_Texture) == "table" then

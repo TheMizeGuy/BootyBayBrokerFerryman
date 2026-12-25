@@ -20,10 +20,6 @@ function M.Clear(h)
     h.n = 0
 end
 
-function M.Size(h)
-    return h.n
-end
-
 function M.Push(h, id, k)
     local heap, key, pos = h.heap, h.key, h.pos
     local i = pos[id]

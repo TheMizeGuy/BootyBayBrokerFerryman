@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
--- The shipped and measured travel data as stops and links, and one request's graph (INTERFACES 3.6, 4.4).
+-- The shipped and measured travel data as stops and links, and the graph of one request.
 local M = {}
 ns.Net = M
 
@@ -10,9 +10,9 @@ local NONE, SERVICE, LINK_KIND = {}, { [0] = "no", [1] = "yes", [2] = "likely" }
 local D, SH, ME, Clock
 local S, A = 0, 0
 local sKind, sMass, sX, sY, sZ, sFac, sRef, sArea, aMass, aX, aY, aZ, aKind, fFirst, fTo, fYards
-local xYards, xJumps, vCross, vRow, vPrior, vBase, vNC, nodeStop, pathVessel, spellID, itemSpell
-local entMap, entDoor, landRow, held, bindSp, jOff
-local function NewClosure() return { first = {}, to = {}, sec = {}, yards = {}, prev = {}, hops = {}, led = {} } end
+local vRow, vPrior, vBase, vNC, nodeStop, pathVessel, spellID
+local entMap, entDoor, landRow, bindSp, jOff
+local function NewClosure() return { first = {}, to = {}, sec = {}, prev = {}, hops = {}, led = {} } end
 local CL, CA = NewClosure(), NewClosure()
 local Hp, G, ALT = false, false, false
 local legRide, depOff = {}, {}
@@ -21,9 +21,9 @@ M.PERIOD_SLACK = 0.015
 function M.Load(data, shapes, measured)
     local U, C = ns.Bytes.U, ns.Bytes.C
     if type(data) ~= "table" or data.version ~= 1 then return false, "network.version" end
-    local st, fl, xs, pl, ar, jn = data.stops, data.flights, data.crossings, data.places, data.stopAreas, data.joins
-    if type(st) ~= "string" or type(fl) ~= "string" or type(xs) ~= "string" or type(pl) ~= "string" or type(ar) ~= "string"
-        or type(jn) ~= "string" or #st % 15 ~= 0 or #fl % 13 ~= 0 or #xs % 10 ~= 0 or #pl % 12 ~= 0 or #ar * 5 ~= #st then
+    local st, fl, pl, ar, jn = data.stops, data.flights, data.places, data.stopAreas, data.joins
+    if type(st) ~= "string" or type(fl) ~= "string" or type(pl) ~= "string" or type(ar) ~= "string"
+        or type(jn) ~= "string" or #st % 15 ~= 0 or #fl % 13 ~= 0 or #pl % 12 ~= 0 or #ar * 5 ~= #st then
         return false, "network.records"
     end
     if type(measured) ~= "table" or measured.build ~= data.build then return false, "measured.build" end
@@ -63,11 +63,7 @@ function M.Load(data, shapes, measured)
     jOff, at = {}, 1 -- record k's row of junctions holds one field per flight leaving its destination
     for k = 1, nf do jOff[k], at = at, at + 2 * (fFirst[fTo[k] + 1] - fFirst[fTo[k]]) end
     if at ~= #jn + 1 then return false, "network.records" end
-    xYards, xJumps, vCross, vRow, vPrior, vBase, vNC, pathVessel = {}, {}, {}, {}, {}, {}, {}, {}
-    for k = 1, #xs / 10 do
-        local o = k * 10 - 9
-        vCross[U(xs, o, 1)], xYards[k], xJumps[k] = k - U(xs, o + 1, 1) + 1, U(xs, o + 6, 3), U(xs, o + 9, 1)
-    end
+    vRow, vPrior, vBase, vNC, pathVessel = {}, {}, {}, {}, {}
     local calls, links = 0, measured.links
     for v, ve in ipairs(data.vessels) do
         local r, off = rows[ve.path], 0
@@ -88,16 +84,11 @@ function M.Load(data, shapes, measured)
         local p = (a - n) % 2 == 1 and r.a or r.b
         aMass[a], aX[a], aY[a], aZ[a], aKind[a] = p[1], p[2], p[3], false, r.mode + 4
     end
-    spellID, itemSpell, entMap, entDoor, landRow, held, bindSp = {}, {}, {}, {}, {}, {}, {}
-    for k, sp in ipairs(data.spells) do
-        sp.castSeconds, sp.cooldownSeconds, spellID[sp.spell] = sp.cast / 1000, sp.cooldown / 1000, k
-        for _, it in ipairs(sp.items or NONE) do itemSpell[it[1]] = k end
-    end
-    local caution = measured.caution
+    spellID, entMap, entDoor, landRow, bindSp = {}, {}, {}, {}, {}
+    for k, sp in ipairs(data.spells) do sp.castSeconds, spellID[sp.spell] = sp.cast / 1000, k end
     for _, r in ipairs(measured.entrances) do entDoor[r.map] = r end
     for k, e in ipairs(data.entrances) do entMap[e.map] = k end
     for _, r in ipairs(measured.landings) do landRow[r.spell] = r end
-    for i = 1, #caution - 1, 2 do held[caution[i]] = caution[i + 1] end
     for _, id in ipairs(measured.bindSpells) do bindSp[id] = true end
     M.build, M.S, M.A, M.LinkCount, M.BindCount, M.VesselCount = data.build, n, A, #links, #measured.binds, #data.vessels
     M.SpellCount, M.EntranceCount, M.PlaceCount, M.BASE_RUN = #data.spells, #data.entrances, #pl / 12, measured.move.run[1]
@@ -111,14 +102,11 @@ end
 function M.Stop(i) return sKind[i], sMass[i], sX[i], sY[i], sZ[i], sFac[i], sRef[i], sArea[i] end
 function M.Anchor(a) return aMass[a], aX[a], aY[a], aZ[a], aKind[a] end
 function M.Link(n) return ME.links[n] end
-function M.UseDrops() return ME.move.safeFall[2] ~= 3 end
-function M.HeldBy(area) return held[area] or 0 end
 function M.IsBindSpell(id) return bindSp[id] == true end
 function M.StopOfNode(id) return nodeStop[id] end
 function M.VesselOfPath(path) return pathVessel[path] end
 function M.Spell(k) return D.spells[k] end
 function M.SpellByID(id) return spellID[id] end
-function M.SpellOfItem(id) return itemSpell[id] end
 function M.EntranceOfMap(map) return entMap[map] end
 function M.TramPeriod() return D.tram.period / 1000 end
 function M.TramWait() -- trains moving opposite ways leave opposite ends and pass halfway: two departures a period
@@ -170,28 +158,19 @@ function M.Nearest(landmass, x, y, kinds, maxYards)
     if best then return best, by end
 end
 function M.CallAt(v, a) for c = 1, vNC[v] do if D.vessels[v].calls[3 * c - 2] == a then return c end end end
-function M.Crossing(v, c, d)
-    local cl, nc, base, yards, jumps, wait, i = D.vessels[v].calls, vNC[v], vCross[v] - 1, 0, 0, 0, c
-    repeat
-        yards, jumps, i = yards + xYards[base + i], jumps + xJumps[base + i], i % nc + 1
-        if i ~= d then wait = wait + cl[3 * i - 1] end
-    until i == d
-    return yards, jumps, wait
-end
 local function FlightRecord(a, b)
     if type(a) ~= "number" or a < 1 or a > S then return nil end
     for k = fFirst[a], fFirst[a + 1] - 1 do if fTo[k] == b then return k end end
 end
 function M.FlightShape(a, b, out) local k = FlightRecord(a, b) if k then return ns.Bytes.Shape(SH.flights[k], SH.quantum, out) end end
--- A chained flight does not land at its middle stop: the yards saved flying record k1 then k2 (FORMAT.md "joins").
+-- The yards a chained flight saves by not landing between records `k1` and `k2`.
 local function Saving(k1, k2) return k1 > 0 and ns.Bytes.U(D.joins, jOff[k1] + 2 * (k2 - fFirst[fTo[k1]]), 2) or 0 end
 function M.JoinYards(a, m, b) local k1, k2 = FlightRecord(a, m), FlightRecord(m, b) return k1 and k2 and Saving(k1, k2) or 0 end
 local function Floor(a, b, y) return max(y, sqrt((sX[a] - sX[b]) ^ 2 + (sY[a] - sY[b]) ^ 2)) end -- where trims overlap
 
--- The flight closure: every usable ordered pair of flight masters with its fewest-time chain, kept per knowledge.
+-- The quickest chain between any two flight masters, kept until what the character knows changes.
 local okF, dist, dyd, dhops, dprev, dRec, mark, stamp = {}, {}, {}, {}, {}, {}, {}, 0
--- The seconds and net yards of the chain of stops ch[1..m] flown in one boarding, the boarding not counted; nil
--- where a hop has no flight record.
+-- Seconds of the chain `ch[1..m]`, without the boarding. Nil when a hop is unknown.
 function M.ChainPrice(ch, m, vF, hop)
     local yards, prev = 0, 0
     for i = 1, m - 1 do
@@ -199,16 +178,15 @@ function M.ChainPrice(ch, m, vF, hop)
         if not k then return nil end
         yards, prev = yards + max(fYards[k] - Saving(prev, k), 1), k
     end
-    yards = Floor(ch[1], ch[m], yards)
-    return yards / vF + (m - 2) * hop, yards
+    return Floor(ch[1], ch[m], yards) / vF + (m - 2) * hop
 end
 -- A chain the flight window showed replaces the computed one when every master on it is usable.
 local function LedgerChain(cl, j, ch, a, b, vF, hop)
     local m = type(ch) == "table" and #ch or 0
     if m < 2 or ch[1] ~= a or ch[m] ~= b then return end
     for i = 2, m do if not okF[ch[i]] then return end end
-    local sec, yards = M.ChainPrice(ch, m, vF, hop)
-    if sec then cl.sec[j], cl.yards[j], cl.hops[j], cl.led[j] = sec, yards, m - 1, true end
+    local sec = M.ChainPrice(ch, m, vF, hop)
+    if sec then cl.sec[j], cl.hops[j], cl.led[j] = sec, m - 1, true end
 end
 local function Close(cl, know, fac, whatIf, pause)
     local Heap, learned, unread, chains = ns.Heap, know.learned or NONE, know.unread or NONE, know.chains or NONE
@@ -236,9 +214,9 @@ local function Close(cl, know, fac, whatIf, pause)
             for b = 1, S do
                 if mark[b] == stamp and b ~= a then
                     n = n + 1
-                    local k = FlightRecord(a, b)     -- where a direct record joins the two, the game flies it (16.13)
-                    cl.to[n], cl.yards[n], cl.prev[n], cl.hops[n], cl.led[n] = b, Floor(a, b, k and fYards[k] or dyd[b]), dprev[b], k and 1 or dhops[b], k and 1 or false
-                    cl.sec[n] = cl.yards[n] / vF + (cl.hops[n] - 1) * hop
+                    local k = FlightRecord(a, b)     -- where a direct record joins the two, the game flies it (decision 119)
+                    cl.to[n], cl.prev[n], cl.hops[n], cl.led[n] = b, dprev[b], k and 1 or dhops[b], k and 1 or false
+                    cl.sec[n] = Floor(a, b, k and fYards[k] or dyd[b]) / vF + (cl.hops[n] - 1) * hop
                     if chains[a * 1024 + b] then LedgerChain(cl, n, chains[a * 1024 + b], a, b, vF, hop) end
                 end
             end
@@ -266,16 +244,15 @@ function M.Chain(g, a, b, out)
     end
     return n
 end
-function M.ChainYards(g, a, b) local cl, j = Find(g, a, b) return j and cl.yards[j] or 0 end
 function M.FlightYards(a, b) for k = fFirst[a], fFirst[a + 1] - 1 do if fTo[k] == b then return fYards[k] end end end
 
 -- The request's graph.
 local function Avoided(av, kind, ref)
     for i = 1, #av do if av[i].kind == kind and (av[i].ref == 0 or av[i].ref == ref) then return true end end
 end
-local landAt, lPlace, pFrom, pTo, nL = {}, {}, {}, {}, 0
+local landAt, lPlace, nL = {}, {}, 0
 local vOk, vP, vTT, vU, vEst = {}, {}, {}, {}, {}
-local bK, bT, bR, bW, bS, bO, bE, bTT, bU, bC, bD, bI, bn = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
+local bK, bT, bR, bW, bS, bO, bE, bTT, bU, bC, bI, bn = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
 local padSet, padN = {}, 0
 local function LandingPlace(ld)
     local a = ld.anchor
@@ -285,12 +262,11 @@ local function LandingPlace(ld)
     nL = nL + 1; landAt[nL] = ld
     return A + nL
 end
-local function Add(kind, to, ref, wait, sec, off, est, tt, u, c, d)
+local function Add(kind, to, ref, wait, sec, off, est, tt, u, c)
     bn = bn + 1
-    bK[bn], bT[bn], bR[bn], bW[bn], bS[bn], bO[bn], bE[bn], bTT[bn], bU[bn], bC[bn], bD[bn], bI[bn] =
-        kind, to, ref, wait, sec, off, est, tt, u, c, d, bn
+    bK[bn], bT[bn], bR[bn], bW[bn], bS[bn], bO[bn], bE[bn], bTT[bn], bU[bn], bC[bn], bI[bn] =
+        kind, to, ref, wait, sec, off, est, tt, u, c, bn
 end
--- Gathers the crossings, tram, lifts and portals that leave anchor p.
 local function Rides(p, av, fac, know)
     for v = 1, #D.vessels do
         local cl, nc, base = D.vessels[v].calls, vNC[v], vBase[v]
@@ -299,7 +275,7 @@ local function Rides(p, av, fac, know)
                 if d ~= c then
                     local sec, i = legRide[base + c], c % nc + 1
                     while i ~= d do sec, i = sec + cl[3 * i - 1] + legRide[base + i], i % nc + 1 end
-                    Add(2, cl[3 * d - 2], v, vTT[v] and 0 or vP[v] / 2, sec, depOff[base + c], vEst[v], vTT[v], vU[v], c, d)
+                    Add(2, cl[3 * d - 2], v, vTT[v] and 0 or vP[v] / 2, sec, depOff[base + c], vEst[v], vTT[v], vU[v], c)
                 end
             end
         end
@@ -307,16 +283,16 @@ local function Rides(p, av, fac, know)
     local te = D.tram.entrances
     if (p == te[1] or p == te[2]) and not Avoided(av, "tram", 0) then
         Add(3, p == te[1] and te[2] or te[1], 0, M.TramWait(), M.TramRide() + 2 * ME.tram.walk[1] + 2 * know.loading,
-            0, M.TramWalkEst or M.TramEndsEst, false, 0, 0, 0)
+            0, M.TramWalkEst or M.TramEndsEst, false, 0, 0)
     end
     local k = p > S and floor((p - S + 1) / 2)
     local r = k and ME.links[k]
     if r and (p % 2 ~= S % 2 or r.both) and r.faction % (2 * fac) >= fac and not Avoided(av, LINK_KIND[r.mode + 3], k) then
-        Add(r.mode + 3, p % 2 ~= S % 2 and p + 1 or p - 1, k, r.wait, r.ride, 0, r.mode == 1 and r.c == 3, false, 0, 0, 0)
+        Add(r.mode + 3, p % 2 ~= S % 2 and p + 1 or p - 1, k, r.wait, r.ride, 0, r.mode == 1 and r.c == 3, false, 0, 0)
     end
 end
 
--- Appends the place's gathered rides ordered by kind, destination and ref; returns the next free link.
+-- Sorted: equal requests give equal graphs, and the Solver needs a place's flights (kind 1) first.
 local function Flush(p, W, K)
     for i = 2, bn do
         local x, j = bI[i], i - 1
@@ -328,8 +304,8 @@ local function Flush(p, W, K)
     end
     for i = 1, bn do
         local j = bI[i]
-        G.to[K], G.kind[K], G.ref[K], G.wait[K], G.sec[K], G.off[K], G.est[K], G.tt[K], G.u[K], G.call[K], G.toCall[K] =
-            bT[j], bK[j], bR[j], bW[j], bS[j], bO[j], bE[j], bTT[j], bU[j], bC[j], bD[j]
+        G.to[K], G.kind[K], G.ref[K], G.wait[K], G.sec[K], G.off[K], G.est[K], G.tt[K], G.u[K], G.call[K] =
+            bT[j], bK[j], bR[j], bW[j], bS[j], bO[j], bE[j], bTT[j], bU[j], bC[j]
         if bK[j] < 6 and p <= W then G.board[p] = true end
         if bT[j] <= W then G.alight[bT[j]] = true end
         K = K + 1
@@ -337,7 +313,7 @@ local function Flush(p, W, K)
     bn = 0
     return K
 end
--- G.pad for every walk that can matter: from a place a ride arrives at to a place a ride leaves.
+-- `G.pad`: seconds, risk counted extra, of each walk from where a ride arrives to where one leaves.
 local function Walks(req, ground, W, pause)
     local pad, list, mass, units = G.pad, G.list, G.mass, 0
     for i = 1, padN do pad[padSet[i]] = nil; if i % 512 == 0 then pause() end end; padN = 0
@@ -346,7 +322,7 @@ local function Walks(req, ground, W, pause)
         local l, rows = G.alight[p] and list[m], p > A and landAt[p - A].rows
         for i = 1, l and (rows or ground.Has(m)) and l.n or 0 do
             local q, land, inside, swim, risk = l[i]
-            if q ~= p and q <= A then
+            if q ~= p then
                 if rows then
                     land, inside, swim, risk = rows[4 * q - 3], rows[4 * q - 2], rows[4 * q - 1], rows[4 * q]
                     if not land or land < 0 then land = nil end
@@ -366,15 +342,15 @@ local function Walks(req, ground, W, pause)
 end
 function M.Graph(req, pause)
     local know, cost = req.know, req.cost
-    local fac, av, casts, portals = cost.faction, req.avoid or NONE, req.casts or NONE, know.portals or NONE
+    local fac, av, casts = cost.faction, req.avoid or NONE, req.casts or NONE
     G = G or { list = {}, mass = {}, x = {}, y = {}, board = {}, alight = {}, first = {}, to = {}, kind = {}, ref = {},
-        wait = {}, sec = {}, off = {}, est = {}, tt = {}, u = {}, call = {}, toCall = {}, pad = {}, alt = false,
+        wait = {}, sec = {}, off = {}, est = {}, tt = {}, u = {}, call = {}, pad = {}, alt = false,
         landing = landAt }
     nL = 0
     for i = 1, #casts do lPlace[i] = LandingPlace(casts[i].landing) end
-    for m = 1, #portals do pFrom[m], pTo[m] = LandingPlace(portals[m].from), LandingPlace(portals[m].to) end
     local W, n, mass = A + nL, A + nL + 2, G.mass
-    G.A, G.L, G.n, G.W, G.START, G.GOAL, G.change, G.landed = A, nL, n, W, W + 1, W + 2, req.change or false, req.landed or false
+    G.A, G.n, G.W, G.START, G.GOAL, G.change, G.landed = A, n, W, W + 1, W + 2, req.change or false, req.landed or false
+    G.early = req.start and req.start.swim and req.start.swim / cost.vSwim or 0     -- a swimmer casts this much before `req.now`, in the water
     for p = 1, A do mass[p], G.x[p], G.y[p] = aMass[p], aX[p], aY[p] end
     for i = 1, nL do mass[A + i], G.x[A + i], G.y[A + i] = landAt[i].landmass, landAt[i].x, landAt[i].y end
     for p = 1, n do G.board[p], G.alight[p] = false, false end
@@ -399,23 +375,17 @@ function M.Graph(req, pause)
     for p = 1, n do
         G.first[p] = K; if alt then alt.first[p] = KA end
         if p <= S and sKind[p] == 1 and not Avoided(av, "flight", sRef[p]) then
-            for j = CL.first[p], CL.first[p + 1] - 1 do Add(1, CL.to[j], 0, bf, CL.sec[j], 0, est, false, 0, 0, 0) end
+            for j = CL.first[p], CL.first[p + 1] - 1 do Add(1, CL.to[j], 0, bf, CL.sec[j], 0, est, false, 0, 0) end
             for j = alt and CA.first[p] or 1, alt and CA.first[p + 1] - 1 or 0 do -- the what-if's masters get walks too
                 alt.to[KA], alt.wait[KA], alt.sec[KA], KA = CA.to[j], bf, CA.sec[j], KA + 1
                 G.board[p], G.alight[CA.to[j]] = true, true
             end
         end
         if p <= A then Rides(p, av, fac, know) end
-        for m = 1, #portals do
-            local pm = portals[m]
-            if pFrom[m] == p and pTo[m] > 0 and not Avoided(av, "portal", -m) then
-                Add(5, pTo[m], -m, 0, pm.seconds, 0, pm.from.est == true or pm.to.est == true, false, 0, 0, 0)
-            end
-        end
         for i = 1, p == W + 1 and #casts or 0 do
             local cs, est = casts[i], casts[i].landing.est == true
             if lPlace[i] > 0 and not Avoided(av, cs.kind, cs.spell) then
-                Add(6, lPlace[i], i, 0, cs.seconds + know.loading + (est and M.LANDING_PAD or 0), 0, est, false, 0, 0, 0)
+                Add(6, lPlace[i], i, 0, cs.seconds + know.loading + (est and M.LANDING_PAD or 0), 0, est, false, 0, 0)
             end
         end
         K = Flush(p, W, K)
@@ -430,8 +400,8 @@ function M.Graph(req, pause)
     Walks(req, req.ground or ns.Ground, W, pause)
     return G
 end
--- A timed crossing reached at t: its uncertainty grown to t (Clock.UAt), false past a quarter period; past it the
--- untimed wait, never earlier than the answer at the moment it passed (first in, first out).
+-- Past a quarter of its period a crossing counts as untimed, but never as arriving earlier than
+-- just before that: leaving later must never arrive earlier.
 function M.UAt(g, k, t) return g.tt and g.tt[k] and (Clock or ns.Clock).UAt(g.tt[k], t, g.u[k]) end
 local function Late(g, k, t)
     local tt, u = g.tt[k], M.UAt(g, k, t)

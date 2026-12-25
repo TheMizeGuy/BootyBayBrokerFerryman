@@ -23,7 +23,6 @@ local function Say(text)
     print(T.CHAT_PREFIX .. text)
 end
 
--- A title is at most 60 characters, never cut inside one (INTERFACES 3.3).
 local function Go(kind, ref, uiMap, mx, my, title)
     local ok, reason = Driver.Go(kind, ref, uiMap, mx, my, title and Driver.Title(title), "hand")
     return ok or Say(T[reason])
@@ -32,8 +31,8 @@ end
 -- Picking on the map
 local function Disarm() armed = false lit:Hide() end
 
--- The button hides with the map and that ends the arming; armed with the map closed, it therefore lasts until
--- the map has been shown and hidden again.
+-- Armed, the next left click on the map gives the destination. Hiding the button with the map ends
+-- it, so when armed with the map closed it lasts until the map has been shown and hidden.
 local function Arm()
     armed = true
     lit:Show()
@@ -42,8 +41,8 @@ local function Arm()
     end
 end
 
--- The spot under the cursor: under another addon's stitched map past the host's edge, the zone there (6.7); none
--- where no zone takes it, said. A pin stands on the host: its spot is the host's.
+-- Another addon's stitched map joins neighbouring zones, so the cursor may be in another zone than
+-- the map shown; false where there is none. A pin always stands on the map shown.
 local function AtCursor(map, pin)
     local uiMap, mx, my
     if not pin then uiMap, mx, my = ns.Others.Cursor(map:GetMapID()) end
@@ -63,7 +62,7 @@ local function Click(map, mouse, pin)
 end
 local function OnMapClick(map, mouse) return Click(map, mouse, false) end     -- the client adds the cursor's place
 
--- A left click on one of the map's own pins never reaches the canvas handlers (MapCanvas_DataProviderBase.lua:233).
+-- A left click on one of the map's own pins never reaches the canvas click handlers.
 local function OnPinAction(map, action, mouse)
     if action == MapCanvasMixin.MouseAction.Click then
         return Click(map, mouse, true)
@@ -79,7 +78,7 @@ local function Tip(self)
     GameTooltip:Show()
 end
 
--- Whether another shown button of the map's top-right column, the map's own or another addon's, stands within 32 of y.
+-- Whether another button stands within 32 units of `y` in the map's top-right column.
 local function Taken(y, f, ...)
     if not f then return false end
     if f ~= button and not f:IsForbidden() and f:IsShown() then
@@ -91,8 +90,7 @@ local function Taken(y, f, ...)
     return Taken(y, ...)
 end
 
--- The column's first free place from its top, 32 apart as the map's own are (Blizzard_WorldMap.lua:310-322): never
--- over another button, and the same place each time while the others stand.
+-- The column's first free place, in steps of 32 as the map's own buttons stand.
 local function Place()
     local y = -2
     while Taken(y, WorldMapFrame:GetChildren()) do y = y - 32 end
@@ -132,7 +130,7 @@ local function CreateButton()
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     button:SetScript("OnShow", function() Place(); Driver.Prepare() end)
     button:SetScript("OnHide", Disarm)
-    -- The map refreshes its own corner buttons on a map change, with the map open.
+    -- The map lays its corner buttons out again when it shows another map.
     if type(WorldMapFrame.RefreshOverlayFrames) == "function" then hooksecurefunc(WorldMapFrame, "RefreshOverlayFrames", Place) end
 end
 
@@ -140,7 +138,7 @@ end
 local function GoDoor(map) Go("entrance", map, nil, nil, nil, Env.InstanceName(map)) end
 
 local function GoPin()
-    if not Env.Pin() then return Say(T.E_NOPIN) end
+    if not ns.Pin.Own() then return Say(T.E_NOPIN) end
     Go("pin", 0, nil, nil, nil, T.DEST_PIN)
 end
 
@@ -155,7 +153,8 @@ end
 
 local function Stop() Say(Driver.Stop("hand") and T.STOPPED or T.NO_TRIP) end
 
-local function Options() return ns.Options.Open() or Say(T.OPTIONS_COMBAT) end
+-- Answers nothing: a menu entry whose function answers a value leaves the client's menu open.
+local function Options() if not ns.Options.Open() then Say(T.OPTIONS_COMBAT) end end
 
 local function Build(_, root)
     root:CreateTitle(T.MENU_TITLE)
@@ -173,7 +172,7 @@ local function Build(_, root)
             doors:CreateButton(name, GoDoor, e.map)
         end
     end
-    root:CreateButton(T.MENU_PIN, GoPin):SetEnabled(Env.Pin() ~= nil)
+    root:CreateButton(T.MENU_PIN, GoPin):SetEnabled(ns.Pin.Own() ~= nil)
     local quest = Env.Quest()
     if not quest then
         root:CreateButton(T.MENU_QUEST):SetEnabled(false)
@@ -205,8 +204,7 @@ function M.Menu(owner)
     MenuUtil.CreateContextMenu(owner or UIParent, Build)
 end
 
--- Commands
--- [#uiMapID or zone name] x y [title] (INTERFACES 10.1)
+-- A typed destination: [#uiMapID or zone name] x y [title]
 local function Destination(text)
     local uiMap, rest
     local id = text:match("^#(%d+)")
@@ -263,7 +261,6 @@ local function Learned(rest)
     for i = 1, n do
         local f = facts[i]
         local text, a, b = f.text, f.a, f.b
-        -- The Ledger gives seconds, speeds and leg kinds as they are; the words for them are here.
         if text == "L_VESSEL" or text == "L_PHASE" or text == "L_PHASE_ABOUT" or text == "L_ERROR" then
             b = T.Time(b)
         end
@@ -280,7 +277,7 @@ local function Learned(rest)
     end
 end
 
--- Each line is { key = a key of ns.T, its arguments... }; a figure with a fraction is shown to two places.
+-- Each line is `{ key = a key of ns.T, arguments... }`.
 local function Bench(lines)
     for i = 1, #lines do
         local line = lines[i]
@@ -316,8 +313,9 @@ local function Check()
     end
 end
 
--- Flips the arrow or the steps and says how the switch now stands: with no trip, nothing on screen shows it.
+-- Says how the switch now stands, because with no trip nothing on screen shows it.
 local function Toggle(key)
+    if key == "followGuide" and not ns.Guide.present then return Say(T.E_NOGUIDE) end
     if key == "steps" then
         ns.Steps.Toggle()
     else
@@ -326,8 +324,7 @@ local function Toggle(key)
     Say(T[key:upper() .. (Driver.Snapshot().options[key] and "_ON" or "_OFF")])
 end
 
--- The slash key that owns /way: one the chat box already moved into its hash (ChatFrameUtil.lua:809-827), else
--- one still in SlashCmdList (INTERFACES 10.2).
+-- The chat box moves commands out of `SlashCmdList` into `hash_ChatTypeInfoList`: look in both.
 local function WayOwner()
     local filed = hash_ChatTypeInfoList and hash_ChatTypeInfoList["/WAY"]
     if filed and filed ~= "FERRYMANWAY" then
@@ -412,7 +409,7 @@ function Ferryman_Key(action, mouse)
     end
 end
 
--- A frame after the login, when every addon's login handler has run; then the hello, until a first destination.
+-- Runs a frame after the login, when every addon's login handler has had its turn at `/way`.
 local function TakeWay()
     local owner = WayOwner()
     if not owner then
@@ -434,8 +431,8 @@ local function Login()
     CreateButton()
 end
 
--- The first publish that carries the options is the login's; without one the data did not load. The minimap's button
--- hears of every publish here, the finder's of the options: a subscriber more would make a tick's spread longer.
+-- The first publish with options is the login's; without one the data did not load. The two buttons
+-- are called from here, because a tick takes a frame longer for every subscriber.
 function M.OnChange(snapshot, what)
     if not ready and next(snapshot.options) then
         Login()

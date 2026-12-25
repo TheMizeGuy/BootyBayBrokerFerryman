@@ -3,14 +3,15 @@ local ADDON, ns = ...
 local M = {}
 ns.Nearby = M
 
--- Subtracting world positions at a fractional dock can move the exact edge a few trillionths of a yard.
+-- Whether the player, and another player who sent a report, stand at a zeppelin landing. The 1e-11
+-- absorbs rounding, so that exactly 90 yards still counts.
 local REACH, PLATES = 90 + 1e-11, 150
 M.REACH = REACH
 local function Num(n) return not issecretvalue(n) and type(n) == "number" and n > -math.huge and n < math.huge end
 local function Yes(v) return not issecretvalue(v) and v == true end
 local function No(v) return not issecretvalue(v) and v == false end
 
--- A missing or restricted client read leaves no evidence. Nothing in a read waits or changes the world.
+-- A client call that is missing or restricted gives nil here, and nil never counts as evidence.
 local function Read(fn, ...)
     local ok, value = pcall(fn, ...)
     if ok then return value end
@@ -27,7 +28,7 @@ local function NoTransfer()
     local major, minor, patch = build:match("^(%d+)%.(%d+)%.(%d+)%.%d+$")
     if not major then return false end
     major, minor, patch = tonumber(major), tonumber(minor), tonumber(patch)
-    -- From 1.60.2 the shard transfer HUD stays visible for any number, including zero.
+    -- From client 1.60.2 on, any number means a pending transfer, even 0.
     if major > 1 or major == 1 and (minor > 60 or minor == 60 and patch >= 2) then return seconds == nil end
     return Num(seconds) and seconds <= 0
 end
@@ -36,7 +37,8 @@ local function Clear()
     if ns.Senses.loading or not Yes(IsPlayerInWorld()) or not No(IsInInstance()) or not No(InCombatLockdown()) then return false end
     if not NoTransfer() or not No(C_ChatInfo.InChatMessagingLockdown())
         or not Yes(C_SocialRestrictions.CanReceiveChat()) then return false end
-    -- Combat through Chat. The state includes Activating during dispatch, before the active flag is set.
+    -- `Enum.AddOnRestrictionType`, from combat (0) to chat (5). State 0 is inactive; a restriction
+    -- that is about to start already has another state.
     for kind = 0, 5 do
         local state = C_RestrictedActions.GetAddOnRestrictionState(kind)
         if issecretvalue(state) or state ~= 0 then return false end
@@ -108,7 +110,7 @@ local function Near(unit, m, x, y, d)
     if px ~= nil or py ~= nil then
         return map == m and Num(px) and Num(py) and (px - x) ^ 2 + (py - y) ^ 2 <= REACH ^ 2
     end
-    -- With just a checked distance, even the farthest possible point must be within reach of this dock.
+    -- Only the distance is known, so the farthest point the unit can stand at has to be in reach.
     local squared, checked = UnitDistanceSquared(unit)
     return Yes(checked) and Num(squared) and squared >= 0 and squared <= (REACH - math.sqrt(d)) ^ 2
 end
@@ -132,7 +134,8 @@ local function Witness(sender, v, c)
             if member then
                 if not Yes(UnitInPartyShard("player")) or not Yes(UnitInPartyShard(unit)) then return end
             elseif group then
-                -- A second token for a group member must not sidestep the party shard checks.
+                -- A group member can also be the target or a nameplate, which must not avoid the
+                -- party shard check.
                 local raid = UnitInRaid(unit)
                 if not No(UnitInParty(unit)) or issecretvalue(raid) or raid ~= nil then return end
             end

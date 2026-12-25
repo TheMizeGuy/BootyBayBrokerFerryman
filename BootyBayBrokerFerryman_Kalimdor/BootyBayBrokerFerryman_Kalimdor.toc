@@ -2,7 +2,7 @@
 ## Title: BootyBayBroker Ferryman: Kalimdor ground data
 ## Notes: Where a character can walk and swim in Kalimdor. Ferryman loads it when a trip needs it.
 ## Author: Meipath LLC
-## Version: 0.12.12
+## Version: 0.12.13
 ## LoadOnDemand: 1
 ## Dependencies: BootyBayBrokerFerryman
 

@@ -1,9 +1,7 @@
 local ADDON, ns = ...
 
--- Straight lines (tools/terrain/FORMAT.md, "Straight lines"): the corners of a line the funnel drew joined straight
--- where a straight line crosses the data's portals and the line gets no longer, costlier or wetter for it (Straight),
--- and the entrances between the lines Ground.Detail walks crossed straight the same way (Free), never off the written
--- floor where the line replaced keeps on it. Only drawing asks: prices never see it.
+-- Straightens drawn walks where a straight line crosses the same ground and makes them neither
+-- longer nor costlier nor wetter. Only drawing uses it: a plan's prices never see it.
 local T = {}
 ns.GroundTaut = T
 
@@ -17,9 +15,8 @@ local Q, A1, A2, B1, B2, pa, pd, oU, oV, nIn, nSw = {}, {}, {}, {}, {}, {}, {}, 
 local cA, cD, cM, oA, oD, oM, W = {}, {}, {}, {}, {}, {}, {}
 local L, chain, m, gP, gA1, gA2, gB1, gB2, limit
 
--- The floor (FORMAT.md, "Straight lines"): a line's samples, a quarter of a fine cell apart inside each stretch between
--- two gates of its funnel, each on the stretch's piece; a sample far is one no floor of that piece lies under or within
--- two quarters and a half of (GroundWalks.On). Whether every far sample of the line in xu, xv, fp [0..np] passes ok.
+-- `far` samples a line every quarter of a fine cell and passes each sample off the written floor to
+-- `ok`. `s*`: the old line; `f*`, `n*`: the off-floor samples of the old and the new one.
 local Far, sU, sV, sP, fU, fV, nU, nV, sN, fN, nN, R2 = ns.GroundWalks.Far, {}, {}, {}, {}, {}, {}, {}, 0, 0, 0, 0
 local head, link = {}, {}
 local function far(xu, xv, fp, np, ok)
@@ -34,8 +31,7 @@ end
 local function none() return false end
 local function keepF(u, v) fN = fN + 1; fU[fN], fV[fN] = u, v; return true end
 local function keepN(u, v) nN = nN + 1; nU[nN], nV[nN] = u, v; return true end
--- whether each far sample of the line the funnel drew last stands within 3 yd of one of the old line's (its stretches in
--- sU, sV, sP [0..sN])
+-- Whether the new line leaves the floor only within 3 yards of where the old one did.
 local function onFloor(np)
     nN = 0
     far(Gr.xu, Gr.xv, Gr.fp, np, keepN)
@@ -59,8 +55,8 @@ local function onFloor(np)
     return true
 end
 
--- a portal of the piece being walked that the line crosses inside its fine cells, after t0; at a cell corner, once,
--- the crossing of the other edge at the same point
+-- Collects the portals the line crosses after `t0`. At a cell corner the other edge's portal lies
+-- at the same `t`, and is taken once.
 local function cross(tr, other, a1, a2, b1, b2)
     if limit and floor(other / PS) ~= limit then return end
     local su, sv, du, dv, t, off = tr.su, tr.sv, tr.du, tr.dv
@@ -88,9 +84,9 @@ local function cross(tr, other, a1, a2, b1, b2)
     end
 end
 
--- The straight line from (pu, pv) on piece p to (u, v) through the portals it crosses, each piece it enters and the
--- portal into it put in the new chain after k; never into an indoor piece unless ins nor a swum one unless sw. The
--- piece it ends on and the new k, or nil where it leaves a piece's cell by no portal or the chain passes T.CAP.
+-- Follows a straight line through the portals it crosses and adds each piece to the new chain after
+-- `k`, an indoor one only with `ins`, a swum one only with `sw`. Nil where no portal leads on (a
+-- wall, a step too high) or the chain is full.
 local function trace(p, pu, pv, u, v, k, ins, sw)
     local G = L.G
     tr.su, tr.sv, tr.du, tr.dv, tr.t0, tr.lineU, tr.corner = pu, pv, u - pu, v - pv, 0, nil, false
@@ -119,20 +115,20 @@ local function trace(p, pu, pv, u, v, k, ins, sw)
     end
 end
 
--- what each of the n corners of the funnel's line is reached on and left on, and the run-yards to it: T.A, T.D, T.M
+-- The piece each corner is reached on (`T.A`) and left on (`T.D`), the run-yards up to it (`T.M`).
 local function ends(n, a, d, mm)
     local ci, fp, cm = Gr.ci, Gr.fp, Gr.cm
     for c = 1, n do a[c], d[c], mm[c] = fp[ci[c]], c < n and fp[ci[c] + 1] or fp[ci[c]], cm[c] end
     T.A, T.D, T.M = a, d, mm
 end
--- the new chain Q [0..k] drawn by the funnel from (u1, v1) to (u2, v2): its measure, land, inside and swum yards
+-- Draws the new chain without a search.
 local function drawQ(lm, k, u1, v1, u2, v2)
     Gr.start(lm, Q[0], u1, v1, nil, u2, v2)
     for q = 1, k do gP[q], Gr.gPred[q], gA1[q], gA2[q], gB1[q], gB2[q] = Q[q], q - 1, A1[q], A2[q], B1[q], B2[q] end
     return Gr.draw(k, u2, v2)
 end
 
--- positions from + 1 .. to of the old chain (its start is position 1, state chain[m]) put in the new chain after k
+-- Copies part of the old chain, which runs backwards in `chain`: its position 1 is `chain[m]`.
 local function splice(from, to, k)
     for q = from + 1, to do
         if k >= T.CAP then return nil end
@@ -143,8 +139,8 @@ local function splice(from, to, k)
     return k
 end
 
--- the straight line from corner a to corner b, the new chain standing at old position x after k: the old position
--- it ends on and the new k, or nil. It enters an indoor (swum) piece only where the old chain between the two has one.
+-- Tries a straight line from corner `a` to corner `b`. It goes indoors or swims only where the old
+-- chain does between them. `x` is the position of the old chain that the new one stands at.
 local function try(a, b, k, x)
     k = splice(x, pd[a], k)
     if not k then return nil end
@@ -154,11 +150,9 @@ local function try(a, b, k, x)
     if e and e == gP[chain[m - pa[b] + 1]] then return pa[b], k1 end
 end
 
--- The line Gr.funnel just drew to state i, ending at (eu, ev), straightened: its corners' count and their arrays (the
--- funnel's, or the old corners when nothing is kept; T.A, T.D, T.M say what each is reached and left on and the
--- run-yards to it). lim: the search's cluster or nil; oc, oi, os: the old line's measure, indoor and swum yards. The new
--- line is kept when it differs, its measure, indoor and swum yards are each at most the old's + 1e-6, and its fine
--- cells too.
+-- Straightens the line `Gr.draw` has just drawn. Returns the corner count and the arrays that
+-- hold the corners, which are not always the funnel's. The new line may not exceed the old one's
+-- run-yards (`oc`), indoor yards (`oi`) and swum yards (`os`).
 function T.Straight(lm, i, eu, ev, lim, oc, _, oi, os)
     local cu, cv, ci, fp = Gr.cu, Gr.cv, Gr.ci, Gr.fp
     local nc, fm = Gr.corners()
@@ -209,17 +203,17 @@ function T.Straight(lm, i, eu, ev, lim, oc, _, oi, os)
     local len, n2, _, np2 = 0, Gr.corners()
     for c2 = 2, n2 do local du, dv = cu[c2] - cu[c2 - 1], cv[c2] - cv[c2 - 1]; len = len + sqrt(du * du + dv * dv) end
     if c <= oc + 1e-6 and ins <= oi + 1e-6 and sw <= os + 1e-6 and len <= old + 1e-6
-        and (lm.d.format ~= 5 or onFloor(np2)) then ends(n2, cA, cD, cM); return n2, cu, cv end
+        and onFloor(np2) then ends(n2, cA, cD, cM); return n2, cu, cv end
     return nc, oU, oV
 end
 
--- Detail's trail (Free): its points, what each is reached and left on; per entrance its span and what it saves
+-- The trail `Free` works on, and for each entrance the span from point `SA` to point `SB` that
+-- saves `SV` yards, with `KN` corners after `KO` in `KX`, `KY`.
 local X, Y, PA, PD, CL, CELL, X0, Y0
 local E, SA, SB, SV, BT, KO, KN, KX, KY = {}, {}, {}, {}, {}, {}, {}, {}, {}
 local function cluster(k) return floor((X0 - X[k]) / CELL / CL) * 65536 + floor((Y0 - Y[k]) / CELL / CL) end
--- the straight line from point a to point b of the trail, drawn by the funnel over the pieces it crosses, none indoor or
--- swum, with no more corners than the points it passes, no costlier and no longer than the trail there, and no sample
--- far from the floor: the yards saved
+-- The yards a straight span saves, or false. It may have no more corners than the points it
+-- replaces, because `Free` writes them in their place.
 local function fits(a, b)
     local ua, va, ub, vb = (X0 - X[a]) / CELL, (Y0 - Y[a]) / CELL, (X0 - X[b]) / CELL, (Y0 - Y[b]) / CELL
     local e, k = trace(PD[a], ua, va, ub, vb, 0, false, false)
@@ -230,21 +224,17 @@ local function fits(a, b)
     if n2 - 2 > b - a - 1 or ins > 0 or sw > 0 or c > W[b] - W[a] + 1e-6 then return false end
     for c2 = 2, n2 do local du, dv = cu[c2] - cu[c2 - 1], cv[c2] - cv[c2 - 1]; len = len + sqrt(du * du + dv * dv) end
     for q = a + 1, b do old = old + sqrt((X[q] - X[q - 1]) ^ 2 + (Y[q] - Y[q - 1]) ^ 2) end
-    if len * CELL > old + 1e-6 or L.d.format == 5 and not far(Gr.xu, Gr.xv, Gr.fp, select(3, Gr.corners()), none) then
+    if len * CELL > old + 1e-6 or not far(Gr.xu, Gr.xv, Gr.fp, select(3, Gr.corners()), none) then
         return false
     end
     return old - len * CELL
 end
 
--- Ground.Detail's trail x, y [1..n] with its entrances crossed straight (FORMAT.md, "Straight lines"). An entrance is
--- two points straddling a cluster border, the end of one walked line and the start of the next (WK[k]: the stretch from
--- point k is a walked line; ST[k]: a line starts at point k; PA, PD: what each point is reached and left on; PM: the
--- run-yards to it from its line's start). Its span joins a point of the line before (from its start) to a point of the
--- line after: for each start the farthest end a straight line reaches before the first it does not, and of those that
--- fit, the one that saves the most. Of two spans that overlap the pair saving more is kept. at (optional): at.i, the
--- stretch the player is on; a span starts after it, read again before the points freed are taken out in place, with no
--- pause between that and the return: the trail up to the end of that stretch is kept. Returns the new count and whether
--- a span was kept.
+-- Crosses the trail's entrances straight, in place. An entrance is two points either side of a
+-- cluster border. `ST[k]`: a line starts at point k; `WK[k]`: the stretch from k is walked;
+-- `PM[k]`: run-yards from its line's start. The player may be on the trail, so nothing up to the
+-- end of stretch `at.i` changes; it is read again right before the points are written, with no
+-- pause in between.
 function T.Free(lm, x, y, n, pa_, pd_, PM, ST, WK, at)
     if T.CAP <= 0 or not T.FREE then return n, false end
     L, limit, X, Y, PA, PD, CL, CELL, X0, Y0 = lm, nil, x, y, pa_, pd_, lm.CL, lm.cell, lm.x0, lm.y0

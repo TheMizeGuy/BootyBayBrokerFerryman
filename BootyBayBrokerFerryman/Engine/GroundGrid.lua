@@ -1,8 +1,8 @@
 local ADDON, ns = ...
 
--- The grid search over pieces (joins, direct walks, the walk between two points of one cluster) and the funnel
--- that pulls a walk taut through its portals. One set of arrays serves every search: the Driver runs one job at
--- a time and a grid search ends before its caller returns, so two never overlap.
+-- The short-range search over pieces, and the funnel that pulls its walk taut through the portals.
+-- All searches share one set of arrays, so read a result before the next one starts. No two
+-- overlap, because `Lead` gives `Work` one job at a time (decision 54).
 local Gr = {}
 ns.GroundGrid = Gr
 
@@ -21,7 +21,7 @@ Gr.cu, Gr.cv, Gr.ci, Gr.fp, Gr.chain, Gr.cm, Gr.xu, Gr.xv = cu, cv, ci, fp, chai
 Gr.gPiece, Gr.gPred, Gr.gA1, Gr.gA2, Gr.gB1, Gr.gB2 = gPiece, gPred, gA1, gA2, gB1, gB2
 local hStamp, gN, hN, nc, made, gates = 0, 0, 0, 0, false, 0
 local L, gLimit, gGoalU, gGoalV, door, ucell, ufac = nil, nil, nil, nil, false, 0, 0
-Gr.heapFull, Gr.legMisses = 0, 0
+Gr.heapFull = 0
 
 local spend = C.spend
 local function tick() Ground.settled = Ground.settled + 1; spend(1) end; Gr.tick = tick
@@ -74,7 +74,8 @@ local function gState(piece)
     return i
 end
 
--- relaxes a portal of the piece being expanded (i, the expanding state)
+-- The walk crosses the portal where the line to the goal meets it, or, without a goal, at the point
+-- nearest to where it entered the piece.
 local function gRelax(i, other, a1, a2, b1, b2)
     if gLimit and floor(other / PS) ~= gLimit then return end
     local j = gState(other)
@@ -106,7 +107,7 @@ local function gRelax(i, other, a1, a2, b1, b2)
     end
 end
 
--- starts a grid search at (u, v) on piece gid of landmass lm; limit: the only cluster it may enter (or nil)
+-- `limit` is the only cluster it may enter, (`gu`, `gv`) the goal to head for. Both may be nil.
 local function gStart(lm, gid, u, v, limit, gu, gv)
     if not made then
         made = true
@@ -121,7 +122,6 @@ local function gStart(lm, gid, u, v, limit, gu, gv)
 end
 Gr.start = gStart
 
--- settles states until the budget is spent, the heap is empty or the goal piece is settled: state, settled
 local function gRun(budget, goal, onSettle, ctx)
     local settled = 0
     while hN > 0 and settled < budget do
@@ -147,9 +147,9 @@ Gr.run = gRun
 
 local function triarea2(au, av, bu, bv, xu, xv) return (xu - au) * (bv - av) - (bu - au) * (xv - av) end
 
--- The walk from the search's start to (eu, ev) on state i's piece, pulled taut through its portals with every
--- centred piece's centre as a point it must pass, priced stretch by stretch on the piece each lies in. Returns
--- run-yards, land, inside, swim; the corners in cu, cv [1..nc], the run-yards to each in cm.
+-- Pulls the walk to (`eu`, `ev`) on state `i`'s piece taut. Returns run-yards (a swum yard counts
+-- `SF`), land, inside and swum yards, and leaves the corners in `cu`, `cv` [1..nc] and the
+-- run-yards up to each in `cm`.
 local fm = 0     -- the states the last funnel pulled taut
 local function funnel(i, eu, ev)
     local m, j = 0, i
@@ -158,17 +158,13 @@ local function funnel(i, eu, ev)
     local s0 = chain[m]
     local su, sv = gEu[s0], gEv[s0]
     fu1[0], fv1[0], fu2[0], fv2[0], fp[0], xu[0], xv[0] = su, sv, su, sv, gPiece[s0], su, sv
-    local np, G, lay = 0, L.G, door and L.d.walks and ns.GroundWalks.Lay    -- format 4 draws by its own points
-    local sights = lay and L.d.format == 5
-    for k = lay and 0 or m, 1, -1 do
+    local np, G, drawn = 0, L.G, door     -- kept: a call during a pause of the laying clears `door`
+    for k = drawn and 0 or m, 1, -1 do
         local st = chain[k]
         local gid = gPiece[st]
         if k < m then -- the portal into this state's piece, ends left then right of the walk
-            local a1, a2, b1, b2 = gA1[st], gA2[st], gB1[st], gB2[st]
-            local from = gPiece[chain[k + 1]]
             np = np + 1
-            if door then a1, a2, b1, b2 = ns.GroundWalks.Free(G, a1, a2, b1, b2) end
-            fu1[np], fv1[np], fu2[np], fv2[np], fp[np] = a1, a2, b1, b2, from
+            fu1[np], fv1[np], fu2[np], fv2[np], fp[np] = gA1[st], gA2[st], gB1[st], gB2[st], gPiece[chain[k + 1]]
         end
         local _, _, c = pieceAttr(L, gid)
         if c >= 0 then
@@ -178,8 +174,8 @@ local function funnel(i, eu, ev)
             fu1[np], fv1[np], fu2[np], fv2[np], fp[np] = x, y, x, y, gid
         end
     end
-    if lay then     -- in a walk's detail the laying and the pull taut are stretches apart
-        np = lay(L, chain, m, gPiece, gA1, gA2, gB1, gB2, fu1, fv1, fu2, fv2, fp, su, sv, eu, ev)
+    if drawn then     -- in a walk's detail the laying and the pull taut are stretches apart
+        np = ns.GroundWalks.Lay(L, chain, m, gPiece, gA1, gA2, gB1, gB2, fu1, fv1, fu2, fv2, fp, su, sv, eu, ev)
         if C.fine and C.pause and not C.left then C.work = 0; C.pause() end
     end
     np = np + 1
@@ -243,8 +239,8 @@ local function funnel(i, eu, ev)
             end
         end
         local kd, f, cen = pieceAttr(L, fp[kk])
-        local du, dv = u - pu, v - pv     -- a centre's factor is for a walk by the centre, not one drawn by sights
-        local yd = sqrt(du * du + dv * dv) * cell * (sights and cen >= 0 and (kd >= 2 and SF or 1) or factor[f])
+        local du, dv = u - pu, v - pv     -- a centre's factor is for a walk by the centre, not a drawn one
+        local yd = sqrt(du * du + dv * dv) * cell * (drawn and cen >= 0 and (kd >= 2 and SF or 1) or factor[f])
         if kd >= 2 then swim = swim + yd / SF elseif kd == 1 then inside = inside + yd else land = land + yd end
         if c < nc and ci[c + 1] == kk then cm[c + 1] = land + inside + swim * SF end
         pu, pv, xu[kk], xv[kk] = u, v, u, v
@@ -252,9 +248,9 @@ local function funnel(i, eu, ev)
     return land + inside + swim * SF, land, inside, swim
 end
 local function draw(i, u, v) door = true; local c, l, ins, sw = funnel(i, u, v); door = false; return c, l, ins, sw end
-Gr.funnel, Gr.draw = funnel, draw
+Gr.draw = draw
 function Gr.corners() return nc, fm, gates end
--- The chain the funnel drew last kept in dc (its pieces and portals, the start at 0), or none (dc.n -1) when not found.
+-- Keeps the last funnel's pieces and portals, for `Gr.leg` to draw again without a search.
 function Gr.keep(dc, found)
     dc.n = found and fm - 1 or -1
     for q = 0, dc.n do
@@ -263,8 +259,7 @@ function Gr.keep(dc, found)
     end
 end
 
----------------------------------------------------------------------------------------------------------------
--- Joins: every node of a point's component with the walk to it.
+-- Joins: the walks from a point to every node it reaches inside its cluster -----------------------
 local JH = 512
 local jKey, jVal, jStamp, jNow = {}, {}, {}, 0
 local jNb, jEst, jState, jTmp, jn = {}, {}, {}, {}, 0
@@ -277,7 +272,7 @@ local function jFind(nb)
     return nil, h
 end
 
--- the node sides of the join's cluster by piece, in slot order: made again when its slot holds another cluster
+-- The cluster's node sides as a linked list a piece, remade when its slot holds another cluster.
 local jHead, jHeadAt, jNext, jIdx, jsl, jsk, jsm = {}, {}, {}, 0, -1, -1, nil
 local function joinSettle(_, i)
     local gid = gPiece[i]
@@ -310,15 +305,14 @@ local function joinSettle(_, i)
     end
 end
 
--- yards of the step of entrance nd from its B side to its A side
+-- The yards between the two sides of entrance `nd`.
 local function stepYards(lm, nd)
     local _, _, _, _, _, side = nodeRec(lm, nd)
     if side == 1 or side == 2 then return lm.cell end
     return lm.cell * sqrt(2)
 end
 
--- The last JOINS joins, kept: a plan's two searches join at the same points (the goal is the backward search's
--- source and the forward one's point; the data is two-way).
+-- The last joins are kept, because both searches of a plan join at the goal.
 local JOINS, jcAt, jcL, jcG, jcX, jcY, jcN, jcD = 10, 0, {}, {}, {}, {}, {}, {}
 local function joinsKept(lm, gid, x, y, into)
     for e = 1, JOINS do
@@ -342,8 +336,8 @@ local function joinsKeep(lm, gid, x, y, into)
     end
 end
 
--- A join from a point on piece gid of the search's landmass into list `into` (node, cost, land, inside, swim, n);
--- Each grid search has a budget of its own (the reference shares one per query: 16.7).
+-- Each search has a budget of its own. Sharing one, as tools/terrain/reference/walk.lua does, can
+-- miss the least walk when there are several sources.
 function Gr.joins(lm, gid, x, y, into)
     if joinsKept(lm, gid, x, y, into) then return end
     local u, v = (lm.x0 - x) / lm.cell, (lm.y0 - y) / lm.cell
@@ -368,7 +362,7 @@ function Gr.joins(lm, gid, x, y, into)
     joinsKeep(lm, gid, x, y, into)
 end
 
--- the direct walk between two points on known pieces (A* on the grid, bounded): cost, land, inside, swim or nil
+-- A bounded A*. Returns run-yards, land, inside and swum yards, or nil.
 function Gr.direct(lm, p1, x1, y1, p2, x2, y2)
     local u, v = (lm.x0 - x1) / lm.cell, (lm.y0 - y1) / lm.cell
     local gu, gv = (lm.x0 - x2) / lm.cell, (lm.y0 - y2) / lm.cell
@@ -376,8 +370,8 @@ function Gr.direct(lm, p1, x1, y1, p2, x2, y2)
     local i = gRun(Gr.DIRECT, p2)
     if i then return funnel(i, gu, gv) end
 end
--- The direct walks to one point standing on n pieces, from one A*: what it settles before a piece does not depend
--- on which piece it waits for. out[4i - 3 .. 4i]: Gr.direct's four answers for pieces[i]; false: none.
+-- `Gr.direct` to a point that may stand on any of `n` pieces, in one search. `out[4i - 3 .. 4i]`
+-- are the four answers for `pieces[i]`; the first is false without a walk.
 local dP, dS, dN, dLeft = {}, {}, 0, 0
 local function directSettle(_, i)
     for k = 1, dN do
@@ -399,10 +393,9 @@ function Gr.directs(lm, p1, x1, y1, n, pieces, x2, y2, out)
     end
 end
 
--- Appends to (wx, wy) [n + 1 ..] the corners of the walk from piece p1 at (u1, v1) to p2 at (u2, v2) (fine
--- coordinates), without its start; limit: the one cluster it stays in (a stretch inside a component), or nil;
--- straight: the corners straightened (GroundTaut), for a trail. Returns the new count. A point within 1e-6 yd of
--- the one before it is not added.
+-- `Gr.leg` appends a walk's corners to `wx`, `wy` after point `n`, without its start. `limit` is
+-- the cluster it keeps to when it can. With `straight` the corners are joined straight, for
+-- drawing. `dc` is a chain that `Gr.keep` kept.
 local function addPoint(lm, wx, wy, n, u, v)
     local x, y = lm.x0 - u * lm.cell, lm.y0 - v * lm.cell
     if n > 0 and abs(wx[n] - x) < 1e-6 and abs(wy[n] - y) < 1e-6 then return n end
@@ -428,13 +421,11 @@ function Gr.leg(lm, wx, wy, n, p1, u1, v1, p2, u2, v2, limit, straight, dc)
         for k = 2, m do n = addPoint(lm, wx, wy, n, U[k], V[k]) end
         return n, c, l, ins, sw    -- and the walk as its search's chain draws it: cost, land, inside, swim
     end
-    Gr.legMisses = Gr.legMisses + 1
     return addPoint(lm, wx, wy, n, u2, v2)
 end
 
--- The stretch between two points on pieces of one cluster, following the grid inside it: n points in (wx, wy),
--- the first point included, and with wa: what each is reached on (wa) and left on (wd), the run-yards to it (wm); nil
--- when the two are not in one cluster or no walk inside it is found.
+-- The walk between two points of one cluster, inside it and with its first point. `wa` and `wd`
+-- take the piece each point is reached and left on, `wm` the run-yards up to it.
 function Gr.refine(lm, x1, y1, p1, x2, y2, p2, wx, wy, wa, wd, wm)
     local cl = floor(p1 / PS)
     if floor(p2 / PS) ~= cl then return nil end

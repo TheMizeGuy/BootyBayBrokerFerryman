@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
--- The header, the notices and one line per ride.
+-- The list of steps on screen: a header, the notices and one row per ride.
 local M = {}
 ns.Steps = M
 
@@ -41,7 +41,7 @@ local dragging = false
 local unit = 1                   -- UI units of the frame per physical pixel
 local headH = 0                  -- the header line's height the rows were laid out under
 local clockMinute, clockText
-local skipped = {}               -- [kind .. ref] = the sentence of a leg declined from its row
+local skipped = {}               -- [kind .. ref] = the sentence of a leg declined from its row this session
 
 local function Put(fs, text)
     if shown[fs] ~= text then
@@ -50,7 +50,8 @@ local function Put(fs, text)
     end
 end
 
--- A source label can wrap even when the text has no line break.
+-- Whether the new text is as tall as the old one. Counting line breaks is not enough: a label such
+-- as "(nearby)" can wrap on its own.
 local function Fits(fs, text)
     if shown[fs] == text then return true end
     if shown[fs] == "" or text == "" then return false end
@@ -68,7 +69,7 @@ local function Even(v)
     return floor(v / (2 * unit) + 0.5) * 2 * unit
 end
 
--- A notice's numbers are durations.
+-- A number in a notice is a duration in seconds.
 local function Arg(v)
     if type(v) == "number" then
         return T.Time(v)
@@ -90,7 +91,7 @@ local function HeadText(snapshot)
     return T[STATE[state == "dead" and state or snapshot.reason]] or ""
 end
 
--- Under a leg's sentence: the departure while waited for, nothing while ridden, a long wait and its tag under it (now: current).
+-- The small line under a leg's sentence. `now` is the time for the current leg, else false.
 local function Under(snapshot, leg, now)
     if now and snapshot.state == "waiting" and snapshot.count then
         return T.Under(leg, snapshot.count, snapshot.countWhat, snapshot.countSource)
@@ -106,7 +107,7 @@ local function OnClick(hit, button)
     local row, role = hit.row, hit.row.role
     if role == "leg" and button == "RightButton" and row.kind ~= "walk" then
         local kind, ref, text = row.kind, row.ref, shown[row.text]
-        -- A flight's ref is its master, so declining it skips every flight from there: the master is named.
+        -- A flight's `ref` is its flight master, so declining it skips every flight from there.
         local leg = kind == "flight" and snap.trip and snap.trip.legs[row.k]
         if leg then text = format(T.STEP_SKIP_FLIGHT, ns.Env.PlaceName(leg.from)) end
         MenuUtil.CreateContextMenu(hit, function(_, root)
@@ -123,7 +124,6 @@ local function OnClick(hit, button)
     end
 end
 
--- A row that answers a left click turns white under the mouse.
 local function OnEnter(hit)
     if hit.row.act or hit.row.role == "skip" then
         hit.row.text:SetTextColor(1, 1, 1)
@@ -148,7 +148,7 @@ local function Row(i)
         row.sub:SetJustifyH("LEFT")
         row.time:SetJustifyH("RIGHT")
         row.sub:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, 0)
-        -- Only a row that answers a click takes the mouse, through this child, shown while it does.
+        -- Shown only while its row answers a click, so the other rows let clicks through.
         local hit = CreateFrame("Button", nil, row)
         hit:SetAllPoints(row)
         hit:EnableMouse(true)
@@ -162,7 +162,6 @@ local function Row(i)
     return row
 end
 
--- Gives row i its role and shape at y below the frame. A leg row has an icon and a time; the others only text.
 local function Shape(i, y, role, colour)
     local row = Row(i)
     local leg = role == "leg"
@@ -184,7 +183,6 @@ local function Shape(i, y, role, colour)
     return row
 end
 
--- The row's height from what its strings came to, and the y below it.
 local function Close(row, y, gap)
     local height = row.text:GetStringHeight()
     if shown[row.sub] ~= "" then
@@ -221,8 +219,17 @@ local function Icon(tex, leg)
     tex:SetAtlas(M.ATLAS[kind])
 end
 
--- Every row from the top: notices, legs from the current one on, declined kinds. With numbersOnly (a tick)
--- only times and what stands under a sentence change; it returns false when that would move a row.
+-- What a declined row names: the leg's sentence, or after a /reload what the saved id tells. A ship's id
+-- does not tell where it was to lead, so its kind stands there.
+local function Declined(kind, ref)
+    local one = ref ~= 0 and skipped[kind .. ref]
+    if one or ref == 0 then return one or T[KIND[kind]] end
+    if kind == "spell" then return T.Step({ kind = kind, ref = ref }) end
+    local stop = kind == "flight" and ns.Net.StopOfNode(ref)
+    return stop and format(T.STEP_SKIP_FLIGHT, ns.Env.PlaceName({ kind = "stop", anchor = stop })) or T[KIND[kind]]
+end
+
+-- With `numbersOnly` (a tick) only times and small lines change; false when that would move a row.
 local function Fill(snapshot, numbersOnly)
     local h = Px(head:GetStringHeight())
     if numbersOnly and h ~= headH then return false end
@@ -233,13 +240,14 @@ local function Fill(snapshot, numbersOnly)
             local n = snapshot.notices[k]
             local row = Shape(k, y, "note", n.act and M.GOLD or WHITE)
             row.act = n.act
-            Put(row.text, format(T[n.key], Arg(n.a), Arg(n.b), Arg(n.c)))
+            Put(row.text, format(T[n.key], Arg(n.a), Arg(n.b)))
             Put(row.sub, "")
             y = Close(row, y, 5)
         end
         y = y + Px(2)
     end
-    -- The one wait on a walk is at the flight master of a "go there first" trip, whose notice says what to do.
+    -- The only wait on a walk is at the flight master of a "go there first" trip. Its notice says
+    -- what to do, so the legs are not shown.
     local trip = not (snapshot.state == "waiting" and snapshot.leg.kind == "walk") and snapshot.trip
     if trip then
         -- The last leg on land: the trip's last, or the one before the swim that ends it.
@@ -248,10 +256,10 @@ local function Fill(snapshot, numbersOnly)
             local leg = trip.legs[k]
             local ride, walk = leg.kind ~= "walk" and leg.kind ~= "lift", time
             local swim = k == 1 and trip.shore or k == trip.n and trip.swim
-            -- The leg at hand counts down with the header: what is left of it.
+            -- The current leg counts down by the header's clock, so that the two agree.
             time = time + (k == trip.at and max(0, leg.arrive - now) or leg.seconds + leg.wait)
-            -- A row is a ride, with the way to it, or a swim; or the walk left on land after the last ride, when it
-            -- is worth a line.
+            -- A row is a ride (its time includes the walk to it), a swim, or the last walk on land
+            -- when it is worth a line.
             if ride or swim or k == land and (n > 0 or trip.swim) and time >= M.WORTH then
                 n, i = n + 1, i + 1
                 local under = Under(snapshot, leg, k == trip.at and now)
@@ -291,8 +299,7 @@ local function Fill(snapshot, numbersOnly)
         i = i + 1
         local row = Shape(i, y, "skip", M.GREY)
         row.kind, row.ref, row.act = d.kind, d.ref, false
-        local one = d.ref ~= 0 and skipped[d.kind .. d.ref]
-        Put(row.text, format(T.STEP_DECLINED, one or T[KIND[d.kind]]))
+        Put(row.text, format(T.STEP_DECLINED, Declined(d.kind, d.ref)))
         Put(row.sub, "")
         y = Close(row, y, 3)
     end
@@ -362,14 +369,14 @@ local function Create()
     title:SetWordWrap(false)
     head = frame:CreateFontString(nil, "ARTWORK", M.FONT.line)
     head:SetJustifyH("LEFT")
-    -- The header is the drag handle; it is on screen, and so takes the mouse, only while unlocked.
+    -- Shown only while the steps are unlocked, so that a locked header lets clicks through.
     handle = CreateFrame("Frame", nil, frame)
     handle:SetAllPoints(frame)
     handle:EnableMouse(true)
     handle:RegisterForDrag("LeftButton")
     handle:SetScript("OnDragStart", DragStart)
     handle:SetScript("OnDragStop", DragStop)
-    -- Above the handle, and shown with the steps whether they are locked or not.
+    -- Above the handle, which covers the whole header and would take the click.
     closer = CreateFrame("Button", nil, frame)
     closer:SetFrameLevel(handle:GetFrameLevel() + 1)
     closer:EnableMouse(true)
@@ -390,7 +397,7 @@ function M.Toggle()
     Driver.SetOption("steps", not Driver.Snapshot().options.steps)
 end
 
--- A trip that follows RestedXP shows only when there is more to say than "walk there" (INTERFACES 6.3).
+-- A trip that follows RestedXP is shown only when there is more to say than "walk there".
 local function Quiet(snapshot)
     local state, n = snapshot.state, snapshot.nNotices
     if snapshot.dest.source ~= "guide" or n > 1 or n == 1 and snapshot.notices[1].key ~= "N_REPLAN"

@@ -1,12 +1,13 @@
 local ADDON, ns = ...
 
--- Readers over the strings the data ships as (tools/network/FORMAT.md and the walking data's binary fields).
+-- Reads numbers from the strings that the data ships as. `tools/network/FORMAT.md` describes them.
 local M = {}
 ns.Bytes = M
 
 local byte = string.byte
 
--- Unsigned base-91 field of w digits (1 to 4), most significant first; the alphabet skips the backslash.
+-- A base-91 number of `w` digits, most significant first: bytes 35 to 126 without 92, the
+-- backslash. `C` reads a coordinate in tenths of a yard, with 0 in the middle of three digits.
 function M.U(s, o, w)
     local v = 0
     for k = o, o + w - 1 do
@@ -34,7 +35,8 @@ function M.Count(s, width)
     return n
 end
 
--- Runs of varints {map, count, x1, y1, dx2, dy2, ...}; coordinates zigzag coded, in multiples of quantum.
+-- Runs of `{ map, count, x1, y1, dx2, dy2, ... }`. A digit of 45 or more says that the number goes
+-- on in the next. Coordinates are zigzag coded, in steps of `quantum` yards.
 function M.Shape(s, quantum, out)
     local map, first, count, X, Y = out.map, out.first, out.count, out.x, out.y
     if not map then
@@ -74,28 +76,4 @@ function M.Shape(s, quantum, out)
         end
     end
     return runs, points
-end
-
--- Little-endian binary fields of the walking data.
-function M.u8(s, o)
-    return byte(s, o) + 0
-end
-
-function M.u16(s, o)
-    local a, b = byte(s, o, o + 1)
-    return a + b * 256
-end
-
-function M.u24(s, o)
-    local a, b, c = byte(s, o, o + 2)
-    return a + b * 256 + c * 65536
-end
-
-function M.i16(s, o)
-    local a, b = byte(s, o, o + 1)
-    local v = a + b * 256
-    if v >= 32768 then
-        return v - 65536
-    end
-    return v
 end

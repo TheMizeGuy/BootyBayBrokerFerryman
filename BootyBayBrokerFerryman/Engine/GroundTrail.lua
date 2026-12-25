@@ -1,6 +1,6 @@
 local ADDON, ns = ...
 
--- What a spread reached: the walk's measure, its points, and the shipped anchor table.
+-- What a spread reached: a walk's measure and its points. Also the shipped walks between anchors.
 local Tr = {}
 ns.GroundTrail = Tr
 
@@ -10,8 +10,8 @@ local PS, NONE24 = C.PS, C.NONE24
 local nodeRec, nodeUV, stOf, hGet = C.nodeRec, C.nodeUV, Sp.stOf, Sp.hGet
 local SQ2 = sqrt(2) - 1
 
--- the cheapest pair between nodes u and v of s's landmass under s's cost: land, inside, swim, its component. A
--- node is in a component once, an own node by its number, a foreign one in the component's short list.
+-- The cheapest link from node `s.u` to `want`: its cost, its land, inside and swum yards, and its
+-- component. A component numbers its own nodes from `ownFirst` and lists the foreign ones.
 local bk, bl, bi, bs, bc
 local function pairsOf(s, c, lu, row, col, want)
     local L = s.L
@@ -43,7 +43,7 @@ local function pairsOf(s, c, lu, row, col, want)
     elseif kind == 0 then land, inside, swim = cst, 0, 0
     elseif kind == 1 then land, inside, swim = 0, cst, 0
     else land, inside, swim = 0, 0, cst / L.SF end
-    -- the spread's own key: padded for risk, so the pair is the one Advance took
+    -- The same key as in `Sp.Advance`, so that this finds the link the spread took.
     local key = land / cost.vLand + inside / cost.vInside + swim / cost.vSwim
     if cost.factor ~= 1 and s.risky[byte(d.comps, c * 9 + 9)] then key = key + (cost.factor - 1) * (land + inside + swim) / cost.vLand end
     if not bk or key < bk then bk, bl, bi, bs, bc = key, land, inside, swim, c end
@@ -55,7 +55,6 @@ local function pairMeasure(s, u, v)
     if cb then pairsOf(s, cb, ib, row, col, v) end
     return bl, bi, bs, bc
 end
-Tr.pairMeasure = pairMeasure
 
 local function planar(x1, y1, x2, y2)
     local dx, dy = x1 - x2, y1 - y2
@@ -66,10 +65,8 @@ local function firstSource(s)
     for k = 1, s.nsrc do if s.srcP[k] then return s.srcX[k], s.srcY[k], s.srcP[k] end end
 end
 
--- The point's near anchors (INTERFACES 4.6.3 d): as a source walks straight to the anchors near it that its own join
--- did not reach (GroundSpread), so does each piece of the point, to its Sp.NEAR_ANCHORS nearest within Sp.NEAR clusters,
--- so a walk to the point is no longer than the walk to such an anchor and on by the point's own walk to it. Near
--- notes a piece's anchors as its join jl is added.
+-- As a source does, each piece of the point walks straight to the nearest anchors its join missed.
+-- The Solver relies on it: a walk by way of a stop must never beat the walk itself.
 local nA, nD = {}, {}
 function Tr.Near(s, i, jl)
     local L, bit, n = s.L, 2 ^ (23 + i), 0
@@ -90,8 +87,8 @@ function Tr.Near(s, i, jl)
     end
     for q = 1, n do s.pn = s.pn + 1; s.pnA[s.pn], s.pnI[s.pn], s.pnD[s.pn] = nA[q], i, nD[q] end
 end
--- The spread has settled node u, an anchor's: the point's walks to it wait among the sources' (GroundSpread, a piece
--- as -i) until the frontier reaches the least they can make the point's time, and one that cannot lower it is left out.
+-- Anchor node `u` is settled. The point's walks from it wait among the sources' (`nearK` is -i for
+-- piece i), unless they cannot lower the point's time.
 function Tr.NearDue(s, u)
     local L, cost, T = s.L, s.cost, s.T
     local cur, closed = stOf(s, T)
@@ -108,9 +105,8 @@ function Tr.NearDue(s, u)
         end
     end
 end
--- The walk of piece i of the point to anchor a, whose node the spread has settled: where it is the least join of the
--- point there, its index among the point's joins, the point's time by it and the node. Its src is -1: Trail draws it
--- as the direct walk went, which no cluster holds.
+-- Returns the walk's index in `tj`, the point's time by it and the node. `src` -1 makes `Trail`
+-- draw it as a direct walk, because it may leave the cluster.
 function Tr.NearWalk(s, i, a)
     local L, tj, u = s.L, s.tj, s.L.anchorNode[a]
     if select(2, stOf(s, s.T)) then return end
@@ -125,9 +121,8 @@ function Tr.NearWalk(s, i, a)
     return j, s.g[u] + c, u
 end
 
--- The walk between the sources and target id (0: the point) once reached: padded, real, land, inside, swim, risk.
--- Risk is the yards of the long-range links whose component lies on risky ground, as the spread priced them.
--- a unit of work every 16 steps along chains of predecessors (a call is two)
+-- Returns padded and real seconds, land, inside, swum and risk yards, and the scale `f` the yards
+-- were raised by. Only long-range links count as risk.
 local hops = 0
 function Tr.Reached(s, id)
     local L = s.L
@@ -180,7 +175,8 @@ function Tr.Reached(s, id)
             pl = planar(x1, y1, x2, y2)
         end
         local yd = land + inside + swim
-        -- guarantee 10: the yards scaled up to the line, the time floored at the line at the faster of land and swim
+        -- The Solver's bounds need every walk to be at least the straight line to the anchor's
+        -- point: its yards and its time are raised to that line's.
         if yd < pl then
             f = pl / yd
             if yd <= 0 then land = pl else land, inside, swim, risk = land * f, inside * f, swim * f, risk * f end
@@ -191,15 +187,13 @@ function Tr.Reached(s, id)
     return max(padded, s.g[v]), real, land, inside, swim, risk, f
 end
 
--- The points of the walk to target id, from the source (direction 1) or towards it (-1): the sources, the
--- entrances it passes and its target (a direct walk, which passes none, gets its corners on the grid). Into wx, wy.
+-- The side of node `nd` in component `c`: 0 for A, 1 for B.
 local function sideIn(L, nd, c)
     local _, _, owner = nodeRec(L, nd)
     return owner == c and 0 or 1
 end
--- The grid's own walk from p1 at (u1, v1) to p2 at (u2, v2), straightened, appended to (wx, wy) after n, with two
--- points half a fine cell either side of every cluster border a stretch of it crosses, so consecutive points stay
--- in one cluster or one step apart (guarantee 6).
+-- Appends the grid's own walk, with a point half a fine cell to either side of each cluster border
+-- it crosses, so that two points in a row are in one cluster or one step apart.
 local gx, gy, ts = {}, {}, {}
 local function leg(L, wx, wy, n, p1, u1, v1, p2, u2, v2, limit, dc)
     local cell, CL, add = L.cell, L.CL, Gr.addPoint
@@ -229,17 +223,17 @@ local function leg(L, wx, wy, n, p1, u1, v1, p2, u2, v2, limit, dc)
     return n
 end
 
--- On to (ub, vb) on piece pb from (ua, va) on pa, the last point: straight within one cluster, else the grid's walk
+-- Inside one cluster it goes straight; `Ground.Detail` walks that line later.
 local function toward(L, wx, wy, n, pa, ua, va, pb, ub, vb)
     local CL = L.CL
     if floor(ua / CL) == floor(ub / CL) and floor(va / CL) == floor(vb / CL) then return Gr.addPoint(L, wx, wy, n, ub, vb) end
     return leg(L, wx, wy, n, pa, ua, va, pb, ub, vb, floor(pa / PS))
 end
 
--- wr (optional): for the line from point k to point k + 1, wr[2k - 1] and wr[2k]: what its two ends stand on where
--- it is a walk inside one cluster, which the ground may bend (Ground.Detail walks it), else false: a piece, or for
--- an entrance -(2 node + side) - 1, whose piece Detail looks up (the plan decodes no cluster for it). Returns the
--- points and the number of such lines.
+-- The walk's points, in walking order. `wr` (optional) marks the straight lines `Ground.Detail` has
+-- yet to walk: `wr[2k - 1]` and `wr[2k]` are the pieces under the ends of the line from point k, or
+-- -(2 node + side) - 1 for an entrance, whose piece is not looked up here because that decodes a
+-- cluster. Returns the number of points and of such lines.
 function Tr.Trail(s, id, wx, wy, wr)
     local L = s.L
     local v = id == 0 and s.T or L.anchorNode[id]
@@ -268,14 +262,14 @@ function Tr.Trail(s, id, wx, wy, wr)
         sx, sy, sp = s.srcX[k], s.srcY[k], s.srcP[k]
         local u1, v1 = (x0 - sx) / cell, (y0 - sy) / cell
         n = add(L, wx, wy, n, u1, v1)
-        -- drawn again from the chain the spread kept (its points are as priced, before the pass)
+        -- From the chain the spread kept: the points it measured are not straightened.
         n = leg(L, wx, wy, n, sp, u1, v1, s.directPt, (x0 - s.ptX) / cell, (y0 - s.ptY) / cell, nil, s.dc.n >= 0 and s.dc)
     else
         local first = chain[m]
         local j = hGet(s, first, "hs")
         local k = j and s.sj.src[j] or 0
         if k > 0 then
-            -- the walk from a source to a near anchor: the grid's own corners, as the direct walk went
+            -- A source's direct walk to an anchor near it.
             local u1, v1 = (x0 - s.srcX[k]) / cell, (y0 - s.srcY[k]) / cell
             local u2, v2, p2 = nodePoint(L, first, 0)
             n = add(L, wx, wy, n, u1, v1)
@@ -314,7 +308,7 @@ function Tr.Trail(s, id, wx, wy, wr)
             local jt = hGet(s, last, "ht")
             local tp, ut, vt = s.ptR[s.tj.of[jt]], (x0 - s.ptX) / cell, (y0 - s.ptY) / cell
             if s.tj.src[jt] == -1 then
-                -- a near anchor's walk to the point: the grid's own corners from the anchor's point, as the direct walk went
+                -- The direct walk between the point and an anchor near it.
                 local u1, v1, p1 = nodePoint(L, last, 0)
                 n = add(L, wx, wy, n, u1, v1)
                 n = leg(L, wx, wy, n, p1, u1, v1, tp, ut, vt)
@@ -341,7 +335,7 @@ function Tr.Trail(s, id, wx, wy, wr)
     return n, lines
 end
 
--- the shipped walk between two anchors of landmass L, with risk for cost's faction and level
+-- The shipped walk between two anchors: land, inside, swum and risk yards.
 function Tr.Pair(L, a, b, cost)
     if a == b then return 0, 0, 0, 0 end
     local x, y = L.onIndex[a], L.onIndex[b]
@@ -368,7 +362,7 @@ function Tr.Pair(L, a, b, cost)
         if risky[c] then risk = risk + y1 + y2 * 256 end
         p = p + 3
     end
-    -- never shorter than the line between the two points the network gives (guarantee 10)
+    -- Never shorter than the straight line, as in `Reached`.
     local yd, pl = land + inside + swim, L.ax[a] and L.ax[b] and planar(L.ax[a], L.ay[a], L.ax[b], L.ay[b]) or 0
     if yd <= 0 then land = pl
     elseif yd < pl then

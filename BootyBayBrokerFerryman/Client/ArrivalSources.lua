@@ -3,7 +3,8 @@ local ADDON, ns = ...
 local M = {}
 ns.ArrivalSources = M
 
--- The public IDs in Ferryman call order. Each provider orders the ends of a route independently.
+-- Zeppelin times from other installed timetable addons. `dir` and `side` are indexed by Ferryman's
+-- call, 1 or 2, because each addon orders the ends of a route in its own way.
 local AB, BA, A, B = { ":ab", ":ba" }, { ":ba", ":ab" }, { "a", "b" }, { "b", "a" }
 local ROUTES = {
     [285] = { dock = "gromgol-durotar", dir = AB, service = "zeppelin-orgrimmar-gromgol", side = B },
@@ -36,7 +37,7 @@ local function Departure(row, id, clock)
         and Between(seen, 0, clock) and seen > 0 then return at, seen, source end
 end
 
--- Two departures give the actual period of this projection. Absolute times use DockWatch's own clock.
+-- Two departures show the period this provider projects with. Its times are on its own clock.
 local function DockWatch(row, c, now)
     if Secret(DockWatchAPI) or type(DockWatchAPI) ~= "table" then return end
     local api = DockWatchAPI
@@ -75,21 +76,23 @@ local function Voyager(row, c, now, path, stay)
     if Between(ms, 1, 3600000) and Between(seen, 0, now) and Between(elapsed, 0, 7200)
         and abs(now - seen - age) <= CLOCK and abs(now - seen - elapsed) <= CLOCK then
         local period = ms / 1000
-        -- A whole-second countdown can round up just after the previous departure.
+        -- The countdown is in whole seconds, so just after a departure it can exceed the period.
         if dep <= period + 0.5 then return math.min(dep, period), seen, period end
     end
 end
 
--- A ride can refine a very uncertain period. A projected departure cannot establish that two schedules agree.
+-- A provider's time counts only when its period is within `PERIOD` seconds of the shipped one: a
+-- projected departure alone does not show that both follow the same schedule.
 local function Offer(name, emit, base, now, P, history, ok, dep, seen, period, clock, stamp)
     if ok and Between(period, P - PERIOD, P + PERIOD) and Between(dep, 0, period)
         and Between(seen, now - 2 * P, now) and seen > 0 then
         if history and clock then
-            -- Compare elapsed times on both clocks. Polling an unchanged provider must not renew its observation.
+            -- The provider's clock has to advance as ours does. An unchanged confirmation keeps its
+            -- first time, so that polling never makes an old observation look fresh.
             if history.clock then
                 if clock <= history.clock or stamp < history.stamp then return end
                 if abs((clock - history.clock) - (now - history.at)) > CLOCK then
-                    -- After a clock step only a newer confirmation can establish another baseline.
+                    -- After its clock has jumped, only a newer confirmation starts this again.
                     if stamp > history.stamp then
                         history.clock, history.stamp, history.at, history.seen = clock, stamp, now, seen
                     end

@@ -1,7 +1,7 @@
 local ADDON, ns = ...
 
--- The facts of Senses, by state (INTERFACES 5.5.4): Facts[fact][state] is the row Driver.Row takes. A missing
--- cell is "-": the fact is ignored in that state.
+-- What each fact from `Senses` does in each state of the trip: `Facts[fact][state]`. A missing cell
+-- means that the fact is ignored there.
 local M = {}
 ns.Facts = M
 
@@ -22,8 +22,8 @@ local LED, ACTIVE = { "walking", "waiting" }, { "planning", "walking", "waiting"
 local BUSY = { "planning", "walking", "waiting", "riding", "suspended", "dead", "failed" }
 local ANY = { "idle", unpack(BUSY) }
 
--- A ride the trip expects begins: the leg at hand or the one after it. Its times start from now. Taking the
--- trip's own ride mends a trip broken off the trail; a plan that runs is then due again on the ground.
+-- Leg `i` begins, `ago` seconds back for a vessel. Taking a ride of the trip mends a broken one. A
+-- plan that runs then may be due again, because a ride does not use its result.
 local function Ride(env, i, ago)
     local mended = snap.broken and not D.Unwanted(snap.trip.legs[i])
     if mended or D.stale then D.due = D.due or Lead.Planning() end
@@ -46,9 +46,8 @@ local function Astray(env, reason)
     if snap.trip then snap.broken = true end
     D.Suspend(env, reason)
 end
--- With no trip, a look for a dock to watch (5.5.12); Tick loads after this file.
+-- `Tick` loads after this file, so it is looked up at the call.
 local function DockNow(env) ns.Tick.Dock(env) D.Corpse(env) end
--- A loading screen cancels jobs; a replan it cancels is due again (5.5.4, RESUME).
 local function Hold()
     D.due = D.due or Lead.Planning()
     Lead.Cancel()
@@ -66,7 +65,7 @@ Row("landed", "riding", function(env, anchor)
     Lead.landed = false
     D.Relocate(env)
 end)
--- A ride of the player's own ends: the next plan is a fresh one (5.5.7).
+-- The player took a ride of their own, so boarding a flight where it ends is no change of flights.
 local function Own(env) Lead.landed = false; D.Resume(env) end
 Row("landed", "suspended", Own)
 Row("carried", "planning", function(env) Astray(env, "carried") end)
@@ -93,7 +92,8 @@ Row("loadStart", "planning", function(env) D.Suspend(env, "loading") end)
 Row("loadStart", "walking", function(env)
     local trip, was, dest, r = snap.trip, D.was, snap.dest, snap.options.arriveYards + D.DOOR_REACH
     local leg, to = trip.legs[trip.at + 1], trip.legs[trip.n].to
-    -- On the last walk, its end within reach of where the loading screen began: arrived, as no tick can see it now.
+    -- The last walk can end at a door whose loading screen starts a little before it, and then no
+    -- tick sees the player arrive. Near enough counts.
     if not (leg or dest.kind == "stop" or dest.kind == "entrance" or Lead.Corpse())
         and (Lead.Near(was, to, r) or Lead.Near(env, to, r)) then return Lead.Clear(true) end
     Hold()
@@ -117,7 +117,7 @@ Row("loadEnd", ANY, function(env, isLogin, isReload)
         if state ~= "dead" then Lead.Clear(state ~= "failed") end
     elseif state == "idle" then
         local t = (isLogin or isReload) and D.ready and Ledger.SavedTrip()
-        if t then D.Go(t.kind, t.ref, t.uiMap, t.mx, t.my, t.title, t.source, t.at, t.resume) else DockNow(env) end
+        if t then D.Go(t.kind, t.ref, t.uiMap, t.mx, t.my, t.title, t.source, t.at, nil, t.declined) else DockNow(env) end
     elseif state == "suspended" then
         Lead.State("suspended", env.instance and "instance" or "lost")
     elseif state == "riding" and env.instance and THROUGH[snap.leg.kind] and snap.leg.kind ~= "tram" then
@@ -131,7 +131,7 @@ Row("cast", "waiting", function(env, spell)
     if CASTS[leg.kind] and leg.ref == spell then Ride(env, snap.trip.at) end
 end)
 Row("bound", "planning", D.Relocate)
-Row("bound", LED, function(env) D.Replan(env, snap.leg.kind == "hearth") end)
+Row("bound", LED, function(env) D.Replan(env, CASTS[snap.leg.kind] and ns.Net.IsBindSpell(snap.leg.ref) or false) end)
 local function Died(env)     -- where, for the run back to the body; a flight's timer ends with the flight (5.5.13)
     D.Died(env.instance and env.instanceMap or 0)
     if snap.flyTo then ns.Tick.Fly(env, true) end
@@ -149,8 +149,8 @@ Row("combat", ANY, function(env, on)
     snap.combat = on == true
     ns.Work.SetCombat(snap.combat)
     Lead.Mark("option")
-    -- A plan made in the fight left a cast out (plan again at the next tick when leading, at once when planning)
-    -- or could not load the walking data (at once).
+    -- The fight is over. A plan made during it left out a cast (`held`) or could not load the
+    -- walking data (`retry`), so a new one is made.
     if snap.combat or not snap.dest then return end
     local retry = Env.GroundRetry()
     if not (D.held or retry) then return end
@@ -158,12 +158,10 @@ Row("combat", ANY, function(env, on)
     if snap.state == "planning" then D.Relocate(env) elseif retry and snap.trip then D.Replan(env, false, false, true)
     elseif snap.trip then D.due = true end
 end)
--- "Flight points read" (5.5.4): the window's nodes go to the Ledger; the row is chosen by what changed.
 local function Flights(env)
-    local n, uiMap = Env.ReadTaxi(taxi)
-    local _, changed = Ledger.Taxi(taxi, n, uiMap)
+    local _, changed = Ledger.Taxi(taxi, Env.ReadTaxi(taxi))
     local state, dest = snap.state, snap.dest
-    if state == "waiting" and dest.resume and (changed or Lead.openFlights) then return D.Resumed() end
+    if state == "waiting" and (Lead.openFlights or dest.resume and changed) then return D.Back() end
     if not changed then return end
     if state == "planning" then D.Relocate(env) elseif state == "walking" or state == "waiting" then D.Replan(env, false) end
 end
@@ -179,7 +177,7 @@ Row("pin", ANY, function()
         Lead.Mark("notice")
     end
 end)
--- Before a reload or logout the player's own pin goes back: the trip restored after it drives the pin again.
+-- Puts the player's own pin back: after a reload Ferryman would take its own for the player's.
 Row("logout", ANY, function() Pin.End() end)
 Row("quest", BUSY, function(_, id, accepted)
     local dest = snap.dest

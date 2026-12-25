@@ -4,7 +4,7 @@ local ADDON, ns = ...
 local M = {}
 ns.FindBox = M
 
--- The field is the client's own search field and the rows its search results' (the box under its spell search).
+-- The client's own search field and search results.
 M.ATLAS = {
     icon = "common-icon-search", glass = "common-search-magnifyingglass",
     left = "common-search-border-left", middle = "common-search-border-middle", right = "common-search-border-right",
@@ -18,7 +18,7 @@ M.WIDTH, M.FIELD, M.ROW, M.SHORT, M.ROWS = 260, 24, 34, 22, 7    -- the box, its
 M.INSET, M.GAP, M.LETTERS = 8, 4, 60
 M.SHADE = 0.6                    -- black under the field
 M.PRESS = 0.8                    -- a round button's icon while it is held (the minimap button's too)
--- a place's name in the client's own gold; a row that says what is not here; second lines and the hint
+-- Gold: a place's name. White: a row that says what is not here. Grey: second lines and the hint.
 M.GOLD, M.WHITE, M.GREY = { 1, 0.82, 0 }, { 1, 1, 1 }, { 0.68, 0.68, 0.68 }
 
 local floor, min, max, abs = math.floor, math.min, math.max, math.abs
@@ -32,7 +32,7 @@ local sel, selE, moved = 0, 0, false     -- the row chosen by Enter, its entry, 
 local focus = 0                  -- frames until the box asks for the keyboard
 local dragging, held = false, false
 local placedX, placedY = false, false    -- the button's offsets as Ferryman last set them
--- What the last publish of the options found: the button on, locked, its saved place, the screen
+-- As the last publish of the options found them.
 local on0, lock0, savedX, savedY, unit0, w0, h0 = nil, false, false, false, false, false, false
 
 local function Put(fs, text)
@@ -51,8 +51,7 @@ local function Even(v)
     return floor(v / (2 * unit) + 0.5) * 2 * unit
 end
 
--- Sizes and offsets in whole pixels: the button and its art, the field and the rows' insides. Done again when the
--- screen or the UI scale changed.
+-- In whole pixels, so done again when the screen or the UI scale changes.
 local function LayButton()
     local k = M.BUTTON / 32
     button:SetSize(Even(M.BUTTON), Even(M.BUTTON))
@@ -85,8 +84,7 @@ local function Unit()
     return 768 / ((height and height > 0 and height or 768) * UIParent:GetEffectiveScale())
 end
 
--- Where Ferryman put it: the screen's child, its one point the screen's centre at the offsets it set last. Another
--- addon that took it or moved it keeps it.
+-- Whether the button is where Ferryman put it. One that another addon took or moved is left alone.
 local function Stands()
     if not placedX then return true end
     if button:GetParent() ~= UIParent or button:GetNumPoints() ~= 1 then return false end
@@ -94,9 +92,8 @@ local function Stands()
     return p == "CENTER" and rel == UIParent and rp == "CENTER" and abs(x - placedX) < 0.01 and abs(y - placedY) < 0.01
 end
 
--- The button's centre from the screen's, saved or default, while it stands (or after its own drag, force); the box
--- hangs under it, or stands over it where the screen ends first, its field at the same height whatever is listed.
--- True when the box was laid out anew.
+-- `force`: after the button's own drag. The box hangs under the button, or over it where a full
+-- list would not fit. Returns true when the box was laid out anew.
 local function Place(force)
     unit = Unit()
     local w, h = UIParent:GetWidth(), UIParent:GetHeight()
@@ -104,7 +101,7 @@ local function Place(force)
     if not x then
         x, y = 0, h / 2 - M.Y - M.BUTTON / 2
     end
-    -- The saved centre may belong to a larger screen, even when the button is hidden.
+    -- The saved place may be from a larger screen, and the box uses it even with the button hidden.
     local cap = floor(h / (2 * unit)) * unit
     local radius = Even(M.BUTTON) / 2
     y = max(radius - cap, min(cap - radius, Px(y)))
@@ -121,7 +118,7 @@ local function Place(force)
     local tall = Even(M.FIELD) + Px(M.GAP) + M.ROWS * Px(M.ROW)
     local top = y - radius - Px(M.GAP)
     if top - tall < -cap then
-        -- Snap the whole offset once, leaving a pixel clear even when every row rounded up.
+        -- Rows are rounded one by one, so the sum may exceed the rounded whole: keep a pixel clear.
         top = y + radius + max(tall + unit, Px(M.FIELD + 2 * M.GAP + M.ROWS * M.ROW))
     end
     local side = max(0, floor(w / (2 * unit)) * unit - Even(M.WIDTH) / 2)
@@ -141,8 +138,6 @@ local function Select(i, byHand)
     end
 end
 
--- Every row from the field down: a place has its name, its time at the right and a line under it; the others say
--- one thing and cannot be chosen.
 local function Fill()
     local list, y, w = Finder.Rows(), Even(M.FIELD) + Px(M.GAP), Even(M.WIDTH)
     for i = 1, M.ROWS do
@@ -174,8 +169,8 @@ local function Fill()
     frame:SetSize(w, y)
 end
 
--- New rows: Enter takes the first place. Rows put in the order of their plans: the choice stays with its place when
--- the player moved it there, and with the first place otherwise. A figure alone moves nothing.
+-- "rows": a new list, so the first place is chosen. "order": the same rows sorted; a choice the
+-- player made stays with its place. "figures": only times changed.
 local function Redraw(list, what)
     if not frame:IsShown() then return end
     local i, keep = what == "figures" and sel or 0, what == "order" and moved
@@ -220,7 +215,7 @@ local function Lost()
     end
 end
 
--- The keyboard is asked for a frame after the box shows, and only when no one holds it.
+-- The keyboard is asked for a frame late, so that the key that opened the box is not typed into it.
 local function OnUpdate(_, elapsed)
     if focus > 0 then
         focus = focus - 1
@@ -292,7 +287,6 @@ local function Create()
     Finder.Subscribe(Redraw)
 end
 
--- Opens the box with the text in it, or puts the text into the open box.
 function M.Open(text)
     if not ns.Driver.Snapshot().options.planner then return end
     if not frame then Create() end
@@ -312,7 +306,6 @@ function M.Toggle()
     if frame and frame:IsShown() then M.Close() else M.Open() end
 end
 
--- The icon darkened while the button is held, and given back as it was.
 local r, g, b, a = 1, 1, 1, 1
 local function Press()
     if held then return end
@@ -325,7 +318,7 @@ local function Release()
     mark:SetVertexColor(r, g, b, a)
 end
 
--- Locked, the button takes no drag at all: a click that wobbles is still a click.
+-- While locked, `OnChange` registers no drag at all, so that a click that wobbles is still a click.
 local function DragStart()
     if ns.Driver.Snapshot().options.findLock then return end
     GameTooltip:Hide()
@@ -346,8 +339,7 @@ local function DragStop()
     Place(true)
 end
 
--- The round art of the map's own button (Entry), at the button's size, around a magnifying glass: each piece with
--- its size and place in the map button's 32 units.
+-- Sizes and places are in the 32 units of the world map's button, whose art this is.
 local function Art(layer, level, size, x, y, file)
     local tex = button:CreateTexture(nil, layer, nil, level)
     tex:SetTexture(file)
@@ -383,9 +375,8 @@ local function CreateButton()
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
--- Entry hands on every publish of the options. The button is shown or hidden when its option or the planner changed,
--- and placed at the login, then, after Reset positions and after a change of the screen or the UI scale, only while it
--- stands where Ferryman put it: a fight or another option leaves it where another addon put it.
+-- A fight publishes the options too, so the button is touched only when something of its own
+-- changed: another addon may have moved or hidden it.
 function M.OnChange(snapshot)
     local o = snapshot.options
     if not next(o) then return end

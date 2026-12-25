@@ -18,11 +18,12 @@ local OPTIONS = { planner = { "b", true }, arrow = { "b", true }, arrowScale = {
 local KINDS = { point = 1, entrance = 1, pin = 1, quest = 1, party = 1, stop = 1 }
 local LEGS = { walk = 1, flight = 1, boat = 1, zeppelin = 1, tram = 1, lift = 1, portal = 1, hearth = 1, spell = 1 }
 local ALL = { true, true, true, true, true, true }
+local SIDES = { [1312670] = { 0, 1 } }      -- the Crumbling Hearthstone lands each faction on a landmass of its own
 
 local db, acct, realm, char, build, net = false, false, false, false, "", false
-local know, dirty, rev, changes, mass, fmMass = false, true, 0, 0, {}, {}
+local know, dirty, rev, mass, fmMass = false, true, 0, {}, {}
 local S = { char = false, level = 0, bonus = 0 }
--- The parts of the knowledge to build again ("all" for every one); the rest is shared with the last table.
+-- `stale`: the parts of the knowledge to build again. The others are shared with the last table.
 local stale, landingOf, rowsOf, guessName, gm, gx, gy = { all = true }, {}, {}, false, nil, nil, nil
 
 local function Num(v, lo, hi)
@@ -31,19 +32,17 @@ end
 local function Int(v, lo, hi) return Num(v, lo, hi) and v % 1 == 0 end
 local function Tbl(v) return type(v) == "table" end
 local function Str(v) return type(v) == "string" end
--- Ids and landmasses are checked once the network data is loaded (at login); before that types and ranges.
+-- The network data is loaded only at login, so before that only types and ranges are checked.
 local function Has(name, id) return not net or net[name](id) ~= nil end
 local function Mass(m) return Int(m) and (not net or mass[m] == true) end
-local function Pos(f, a, b, c)
-    return Mass(f[a or "m"]) and Num(f[b or "x"], -4e4, 4e4) and Num(f[c or "y"], -4e4, 4e4)
-end
-local function Fact(f) return Tbl(f) and Str(f.b) and Int(f.n, 1) and Num(f.t) and (f.s == nil or Int(f.s, 0, 2)) end
+local function Pos(f) return Mass(f.m) and Num(f.x, -4e4, 4e4) and Num(f.y, -4e4, 4e4) end
+local function Fact(f) return Tbl(f) and Str(f.b) and Int(f.n, 1) and Num(f.t) end
 local function Keep(t, ok)
     for k, v in pairs(Tbl(t) and t or {}) do if not ok(k, v) then t[k] = nil end end
     return Tbl(t) and t or {}
 end
 local function Count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
-local function Changed(part) dirty, changes, stale[part or "all"] = true, changes + 1, true return true end
+local function Changed(part) dirty, stale[part or "all"] = true, true return true end
 local function Now() return ns.Env.Now() end
 local function ValidOption(key, v)
     local o = OPTIONS[key]
@@ -59,7 +58,7 @@ local function Chain(s, from, to)
     end
     return n >= 2 and first == from and last == to
 end
--- Survey rows keep the origin and pack whole yards, with "x" for an unreachable anchor.
+-- For each anchor its yards on land, indoors, swum and at risk, or "x" where no walk leads.
 local function Rows(r)
     if not (Tbl(r) and Str(r.d) and Int(r.lv, 1, 100) and (Tbl(r.r) or Str(r.r)) and Pos(r)) then return false end
     local n = 0
@@ -85,9 +84,9 @@ local function Samples(t, cap, ok, b)
 end
 local function FlySample(v, bonus) return Num(bonus, 0, 1) and Num(v, 20 * (1 + bonus), 45 * (1 + bonus)) end
 local function LoadSample(v) return Num(v, 0, 120) end
-local function Trip(t, keep)
+local function Trip(t)
     return Tbl(t) and KINDS[t.kind] and Num(t.ref) and Int(t.map) and Num(t.x, 0, 1) and Num(t.y, 0, 1)
-        and Str(t.title) and Str(t.source) and Num(t.t) and (not keep or Now() - t.t <= M.TRIP_KEEP)
+        and Str(t.title) and Str(t.source) and Num(t.t) and Now() - t.t <= M.TRIP_KEEP
         and (t.kind ~= "stop" or Int(t.node) and Has("StopOfNode", t.node))
 end
 local function Trim(t, cap, rank)
@@ -109,17 +108,11 @@ local function Char(c)
     end)
     if not (Fact(c.bind) and Str(c.bind.name) and Pos(c.bind)) then c.bind = nil end
     if not (Fact(c.speed) and Num(c.speed.land, 7, 30) and Num(c.speed.swim, 4.72, 15)) then c.speed = nil end
-    local portals = {}
-    for i = 1, Tbl(c.portals) and 20 or 0 do
-        local p = c.portals[i]
-        if Fact(p) and Pos(p, "m1", "x1", "y1") and Pos(p, "m2", "x2", "y2") and Num(p.sec, 0, 600) then
-            portals[#portals + 1] = p
-        end
-    end
-    c.portals, c.quests = portals, Keep(c.quests, function(id, q) return Int(id) and Tbl(q) and Pos(q) end)
+    c.quests = Keep(c.quests, function(id, q) return Int(id) and Tbl(q) and Pos(q) end)
     Trim(c.quests, 50, function(id) return id end)
-    c.rows = Keep(c.rows, function(k, r) return Str(k) and Rows(r) end)
-    if not Trip(c.trip, true) then c.trip = nil elseif not Trip(c.trip.resume) then c.trip.resume = nil end
+    -- Older versions learned portals too: their rows go here, and `portals` in `Validate`.
+    c.rows = Keep(c.rows, function(k, r) return Str(k) and not k:find("^portal:") and Rows(r) end)
+    if not Trip(c.trip) then c.trip = nil end
 end
 
 local function Validate()
@@ -128,7 +121,7 @@ local function Validate()
     db.frames = Keep(db.frames, function(k, f)
         return (k == "pointer" or k == "steps" or k == "find") and Tbl(f) and Num(f.x, -1e4, 1e4) and Num(f.y, -1e4, 1e4)
     end)
-    -- The minimap button's: LibDBIcon's db while it holds the button; a lock it was given there is the option's.
+    -- `db.minimap` is also LibDBIcon's table: a lock set there becomes the option.
     local mm = Keep(db.minimap, function(k, v) return (k == "hide" or k == "lock") and v == true or k == "minimapPos" and Num(v, 0, 360) end)
     db.minimap, mm.minimapPos, db.options.minimapLock = mm, mm.minimapPos or M.ANGLE, db.options.minimapLock or mm.lock == true
     local a = Tbl(db.account) and db.account or {}
@@ -142,7 +135,7 @@ local function Validate()
     end)
     a.landings = Keep(a.landings, function(s, w) return Int(s) and Has("SpellByID", s) and Fact(w) and Pos(w) end)
     a.doors = Keep(a.doors, function(m, d)
-        return Int(m) and Has("EntranceOfMap", m) and Fact(d) and Pos(d) and type(d.ok) == "boolean"
+        return Int(m) and Has("EntranceOfMap", m) and Fact(d) and Pos(d)
     end)
     a.errors = Keep(a.errors, function(k, e) return LEGS[k] and Tbl(e) and Int(e.n, 1) and Num(e.sum) and Num(e.abs, 0) end)
     a.clock = Keep(a.clock, function(p, l) return Int(p) and Has("VesselOfPath", p) and ns.Learn.Record(l) end)
@@ -153,9 +146,9 @@ local function Validate()
             return true
         end
     end)
-    -- Only the character logging in is read in full (Ledger.Login); every other one at its own login.
+    -- The other characters are checked in full only at their own login.
     db.chars = Keep(db.chars, function(g, c)
-        if Str(g) and Tbl(c) then c.seen = Num(c.seen) and c.seen or 0 return true end
+        if Str(g) and Tbl(c) then c.seen, c.portals = Num(c.seen) and c.seen or 0, nil return true end
     end)
     Trim(db.chars, M.MAX_CHARS, function(_, c) return c == char and huge or c.seen end)
 end
@@ -166,9 +159,9 @@ function M.Load()
         db = { v = M.SCHEMA }
     else
         db = Tbl(saved) and saved or {}
-        -- 2: the arrival sound is off by default, also where version 1 had saved its default
+        -- Version 1 saved its old default, on, for everyone.
         if db.v == 1 and Tbl(db.options) then db.options.arriveSound = false end
-        -- 3: caution is off by default; a saved 1 was the old default, a 2 was chosen
+        -- 1 was the old default, saved for everyone; a 2 was chosen.
         if (db.v == 1 or db.v == 2) and Tbl(db.options) and db.options.caution == 1 then db.options.caution = 0 end
         db.v, FerrymanDB = M.SCHEMA, db
     end
@@ -220,7 +213,7 @@ end
 
 function M.GroundAttached() return Changed("landings") end
 
--- Knowledge: a new frozen table whenever a fact in it changed (INTERFACES 3.4, decision 50).
+-- The knowledge is replaced, never changed, so a job over many frames never sees half a change.
 local function Landing(key, m, x, y, est)
     local r, G, l = char.rows[key], ns.Ground, landingOf[key]
     local caps = r and G.Has and G.Has(m) and G.Caps(m)
@@ -242,7 +235,7 @@ local function Build()
         flightEst = fm.takeoff[2] == 3 or fm.speed[2] == 3 and not (acct.fly and acct.fly.b == build and acct.fly.n >= 2),
         hopFlight = fm.hop[1], loading = acct.loading and acct.loading.v or M.LOADING, learned = old.learned,
         unread = old.unread, chains = old.chains, vessels = old.vessels, bind = old.bind, landings = old.landings,
-        portals = old.portals, doors = old.doors, quests = old.quests, build = build }
+        doors = old.doors, quests = old.quests, build = build, level = S.level }
     if all or stale.flights then
         k.learned, k.unread, k.chains = {}, {}, {}
         for m in pairs(fmMass) do k.unread[m] = not char.flights[m] or nil end
@@ -269,24 +262,17 @@ local function Build()
             if name ~= guessName then guessName, gm, gx, gy = name, ns.Learn.BindGuess(name) end
             m, x, y = gm, gx, gy
         end
-        k.bind, k.landings, k.portals = m and Landing("bind", m, x, y, not (b and b.name == name)) or false, {}, {}
+        k.bind, k.landings = m and Landing("bind", m, x, y, not (b and b.name == name)) or false, {}
         for i = 1, net.SpellCount do
             local s = net.Spell(i).spell
             local l, lm, lx, ly, est = acct.landings[s], net.Landing(s)
-            if l then lm, lx, ly, est = l.m, l.x, l.y, false end
+            if l and (not SIDES[s] or SIDES[s][char.faction] == l.m) then lm, lx, ly, est = l.m, l.x, l.y, false end
             if lm and not net.IsBindSpell(s) then k.landings[s] = Landing("spell:" .. s, lm, lx, ly, est == true) end
-        end
-        for i, p in ipairs(char.portals) do
-            if p.n >= 2 then
-                k.portals[#k.portals + 1] = { key = "portal:" .. i, seconds = p.sec,
-                    from = Landing("portal:" .. i .. ":a", p.m1, p.x1, p.y1, false),
-                    to = Landing("portal:" .. i .. ":b", p.m2, p.x2, p.y2, false) }
-            end
         end
     end
     if all or stale.doors then
         k.doors = {}
-        for map, d in pairs(acct.doors) do k.doors[map] = { landmass = d.m, x = d.x, y = d.y, confirmed = d.ok } end
+        for map, d in pairs(acct.doors) do k.doors[map] = { landmass = d.m, x = d.x, y = d.y } end
     end
     if all or stale.quests then
         k.quests = {}
@@ -310,17 +296,11 @@ function M.SetRows(key, digest, lv, rows, m, x, y)
     Changed("landings")
 end
 function M.Note(fact, env, a, b)
-    local before = changes
     if net and fact == "logout" then ns.ArrivalTimes.Save() end
     if net then ns.Learn.Note(fact, env, a, b) end
-    return changes ~= before
 end
-function M.Tick(env)
-    local before = changes
-    if net then ns.Learn.Tick(env) end
-    return changes ~= before
-end
-function M.Taxi(nodes, n, uiMap) if not net then return nil, false end return ns.Learn.Taxi(nodes, n, uiMap) end
+function M.Tick(env) if net then ns.Learn.Tick(env) end end
+function M.Taxi(nodes, n) if not net then return nil, false end return ns.Learn.Taxi(nodes, n) end
 function M.Flight() return ns.Learn.Flight() end
 function M.Ride() return ns.Learn.Ride() end
 function M.Timetable(v, now, out, c) return ns.ArrivalTimes.Timetable(v, now, out, c) end
@@ -331,7 +311,8 @@ function M.LegTimed(kind, predicted, measured)
     acct.errors[kind] = e
 end
 
--- Every learned fact, in the order /ferry learned prints them: fn(key, scope, text, a, b, c, rec, owner, field).
+-- Calls `fn` for every learned fact, in the order `/ferry learned` prints them. `a` to `c` fill in
+-- the text; `owner[field]` is where the fact is saved.
 local function Each(fn)
     local E, nc, nq, b, sp, fly, l = ns.Env, 0, Count(char.quests), char.bind, char.speed, acct.fly, acct.loading
     local function Zone(m, x, y) return E.MapName(E.ZoneAt(m, x, y)) or "" end
@@ -368,10 +349,6 @@ local function Each(fn)
     for map, d in pairs(acct.doors) do
         fn("door:" .. map, "account", "L_DOOR", E.InstanceName(map) or "", nil, nil, d, acct.doors, map)
     end
-    for i, p in ipairs(char.portals) do
-        local a, b = Zone(p.m1, p.x1, p.y1), Zone(p.m2, p.x2, p.y2)
-        fn("portal:" .. i, "character", "L_PORTAL", a, b, nil, p, char.portals, i)
-    end
     if nq > 0 then fn("quests", "character", "L_QUESTS", nq, nil, nil, nil, char, "quests") end
     local np, nt = ns.Seen.Count(), ns.TravelSamples.Count()
     if nt > 0 then fn("travel", "account", "L_TRAVEL", nt) end
@@ -404,41 +381,32 @@ function M.Forget(key)
         if owner and (key == nil or k == key) then owner[field], n = nil, n + 1 end
     end)
     if key == nil then
-        for _, c in pairs(db.chars) do c.flights, c.chains, c.bind, c.speed, c.portals, c.quests, c.rows = nil end
+        for _, c in pairs(db.chars) do c.flights, c.chains, c.bind, c.speed, c.quests, c.rows = nil end
         for _, r in pairs(db.realms) do r.phases = nil end
-        char.rows = nil
+        char.rows, acct.clock = nil, {}
     end
     if n > 0 or key == nil then Tidy() end
     return n
 end
-function M.Strike(key)
-    local hit = false
-    Each(function(k, _, _, _, _, _, rec, owner, field)
-        if k == key and rec and rec.s then
-            rec.s = rec.s + 1
-            if rec.s >= 2 then owner[field], hit = nil, true end
-        end
-    end)
-    if hit then Tidy() end
-    return hit
-end
 
--- A party member's trip is not saved: its title is their name (decision 40), and the index may be someone else's;
--- nor is one that follows RestedXP, which is followed afresh. One level of resume is kept. A flight master keeps
--- its TaxiNodes id: a rebuilt network renumbers stops.
-local function Saved(d, inner)
+-- Not saved: a party member's trip, whose title is another player's name, and RestedXP's target. A
+-- flight master keeps its `TaxiNodes` ID, because a rebuilt network renumbers the stops. `declined` is
+-- the trip's own list, so what is refused later is saved with it.
+local function Saved(d)
     return d and d.kind ~= "party" and d.source ~= "guide" and { kind = d.kind, ref = d.ref, map = d.uiMap, x = d.mx,
-        y = d.my, title = d.title, source = d.source, t = d.at or Now(), resume = not inner and Saved(d.resume, true) or nil,
+        y = d.my, title = d.title, source = d.source, t = d.at or Now(), declined = d.declined,
         node = d.kind == "stop" and select(7, net.Stop(d.ref)) or nil } or nil
-end
-local function Spec(t, inner)
-    return t and { kind = t.kind, ref = t.node and net.StopOfNode(t.node) or t.ref, uiMap = t.map, mx = t.x, my = t.y,
-        title = t.title, source = t.source, at = t.t, resume = not inner and Spec(t.resume, true) or nil }
 end
 function M.SaveTrip(dest) if dest then char.hello = true end char.trip = Saved(dest) end
 function M.SavedTrip()
-    local t = char.trip
-    return t and Now() - t.t < M.TRIP_KEEP and Spec(t) or nil
+    local t, no = char.trip, {}
+    if not t or Now() - t.t >= M.TRIP_KEEP then return nil end
+    for _, d in ipairs(Tbl(t.declined) and t.declined or {}) do     -- a portal's or lift's number may be another's by now
+        local id = Tbl(d) and LEGS[d.kind] and Int(d.ref) and (d.ref == 0 or d.kind ~= "portal" and d.kind ~= "lift")
+        if id then no[#no + 1] = { kind = d.kind, ref = d.ref } end
+    end
+    return { kind = t.kind, ref = t.node and net.StopOfNode(t.node) or t.ref, uiMap = t.map, mx = t.x, my = t.y, title = t.title,
+        source = t.source, at = t.t, declined = no[1] and no or nil }
 end
 function M.FramePos(name) local f = db.frames[name] if f then return f.x, f.y end end
 function M.SetFramePos(name, x, y) if Num(x) and Num(y) then db.frames[name] = { x = x, y = y } end end

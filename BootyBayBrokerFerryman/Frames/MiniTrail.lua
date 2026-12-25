@@ -17,7 +17,8 @@ M.LEAD_OFF = 10         -- yards off the way from which the beads lead from the 
 M.LEAD_ON = 7           -- and yards off it down to which they go on doing so
 M.LEAD_KEEP = 6         -- yards the player may be off that lead before it is laid again from where they stand
 M.ART = "Interface\\AddOns\\" .. ADDON .. "\\Art\\"
--- The sizes the art is drawn at, in physical pixels: a mark is shown texel for pixel, never scaled.
+-- The walk at hand on the minimap. Its art comes in these sizes, in pixels, and is never scaled:
+-- the client has no mipmaps for addon textures.
 M.BEAD_SIZES = { 5, 6, 7, 8, 9, 10, 12, 14, 16, 20 }
 M.END_SIZES = { 10, 12, 14, 16, 20, 24, 32 }
 
@@ -30,7 +31,7 @@ local beads, slotN, slotX, slotY, slotOn, slotLaid = {}, {}, {}, {}, {}, {}
 local slotFX, slotFY, slotU, glides, mayGlide = {}, {}, {}, false, false
 local shown, markOn, markX, markY = false, false, 0, 0
 local snap, heard = nil, 0
--- The view the beads are laid for, read on each publish (a zoom publishes) and not every frame.
+-- The view the beads are laid for: turning, radius in yards, width, square (or an addon's mask).
 local vRot, vR, vW, vSq = false, 0, 0, false
 -- UI units of one physical pixel and of one pitch; UI units a yard; the world point the canvas' centre stands for.
 local unit, pitchU, scale, ox, oy = 0, M.PITCH, 1, 0, 0
@@ -39,8 +40,8 @@ local unit, pitchU, scale, ox, oy = 0, M.PITCH, 1, 0, 0
 local lastX, lastY, lastF, cosF, sinF, canX, canY, still = 0, 0, 0, 1, 0, 0, 0, false
 -- Where and for what the beads were last laid; the squared walk after which they are laid again.
 local laidX, laidY, laidTrail, again, laid = 0, 0, false, 0, 0
--- The lead from a player off the way: the bead of the way it joins (false: none), that bead's place, and where
--- the player stood when it was drawn.
+-- The lead: a straight row of beads from a player off the way to bead `leadN` of it (false: none),
+-- at (`leadRX`, `leadRY`). (`leadX`, `leadY`): where the player stood then.
 local leadN, leadRX, leadRY, leadX, leadY = false, 0, 0, 0, 0
 
 local function Hidden(v) return issecretvalue(v) or v == nil end
@@ -56,8 +57,8 @@ local function Whole(v)
     return floor(v / unit + 0.5) * unit
 end
 
--- A mark's place on the canvas for world point (x, y). On a fixed map it is a whole number of pixels, so every
--- mark shares the canvas' fraction of a pixel and all are drawn alike.
+-- World x grows north, y west. Whole pixels on a fixed map, so that all marks share the canvas'
+-- fraction of a pixel and are drawn alike.
 local function Put(tex, x, y)
     local e, north = oy - y, x - ox
     local sx, sy = e * cosF + north * sinF, north * cosF - e * sinF
@@ -65,9 +66,8 @@ local function Put(tex, x, y)
     tex:SetPoint("CENTER", canvas, "CENTER", sx, sy)
 end
 
--- Bead n at world point (x, y). A bead that is where it was is not set again; one that a laying for the same
--- trail gives another place a pixel or more away, and not far (the lead laid anew), glides there. On a turning
--- map a bead neither glides nor is set here: Update sets every mark after a laying.
+-- A bead that the same trail moves a little (the lead laid again) glides there. On a turning map
+-- `Update` sets every mark after a laying.
 local function Bead(n, x, y)
     local s = n % M.BEADS + 1
     slotLaid[s] = laid
@@ -88,7 +88,6 @@ local function Bead(n, x, y)
     end
 end
 
--- One frame of every glide.
 local function Glide(elapsed)
     glides = false
     for s = 1, M.BEADS do
@@ -107,7 +106,7 @@ local function Glide(elapsed)
     end
 end
 
--- Whether a lead may be laid: not indoors, and not while the player walks a side trail (5.5.15).
+-- A straight lead would cross walls indoors, and call the player back from a side trail.
 local function Free()
     return not ns.Env.now.indoors and not (snap.side and snap.side.held)
 end
@@ -125,12 +124,9 @@ local function Astray(trip, x, y)
     return t >= 1 or dx * dx + dy * dy > M.LEAD_KEEP * M.LEAD_KEEP or leadN * pitchU / scale > trip.foot
 end
 
--- Lays the beads for a player at (x, y): one every pitch counted from the way's end, from the player's foot
--- point on the way (Trip.Advance's) to the first that lies past the rim's margin. Counting from the end fixes
--- every bead on the ground: walking on, or a new trail to the same end, moves no bead of an unchanged part. Off
--- the way the beads lead from the player: in a straight line to the first bead at or past the point the arrow
--- aims at, one every pitch counted from that bead, then along the way from that bead on. The lead lies on the
--- ground as it was laid until the player leaves it. Indoors there is no lead: a straight one would cross walls.
+-- Beads are counted from the way's end, so each is fixed on the ground: walking on, or a new trail
+-- to the same end, moves none. Off the way they first lead straight to the bead at or past the
+-- point the arrow aims at, and that lead stays as it lies until the player leaves it.
 local function Lay(leg, x, y)
     local trip, trail = snap.trip, leg.trail
     local sx, sy, far, last = trail.x, trail.y, trail.far, trail.n
@@ -155,8 +151,8 @@ local function Lay(leg, x, y)
             local t = a > b and (a - d) / (a - b) or 0
             local bx, by = sx[m] + (sx[m + 1] - sx[m]) * t, sy[m] + (sy[m + 1] - sy[m]) * t
             if lead then
-                -- From the bead the lead joins back toward where the player stood when it was laid: the beads
-                -- the player has not passed.
+                -- The lead, from the bead it joins back to where the player stood, less the beads
+                -- already passed.
                 local vx, vy = leadX - bx, leadY - by
                 local len, gone = sqrt(vx * vx + vy * vy), sqrt((x - bx) * (x - bx) + (y - by) * (y - by))
                 leadRX, leadRY, lead = bx, by, false
@@ -182,7 +178,7 @@ local function Lay(leg, x, y)
             slotOn[s], slotU[s] = false, false
         end
     end
-    -- The end mark, while the end is in reach; RestedXP marks its own target on a trip that follows it.
+    -- RestedXP marks its own target and the game marks the body, so neither gets an end mark.
     local ex, ey, d = sx[last], sy[last], snap.dest
     if (ex - x) * (ex - x) + (ey - y) * (ey - y) <= reach and not (d and (d.source == "guide" or d.kind == "corpse")) then
         if not markOn or ex ~= markX or ey ~= markY then
@@ -234,8 +230,7 @@ local function Skin(tex, name, box)
 end
 M.Skin = Skin
 
--- The art for a screen on which one physical pixel is u UI units: the drawn size nearest the nominal one,
--- its file shown texel for pixel.
+-- One texel a pixel: 16, 32 and 64 are the files' widths.
 local function Art(u)
     unit = u
     local d = Nearest(M.BEAD_SIZES, M.BEAD / u)
@@ -285,8 +280,8 @@ end
 
 local Update
 
--- Every frame: the marks follow the ground under the player. The beads are laid again once the player has
--- walked half the margin; while a tick is spread over the frames before it reaches this module, that waits.
+-- The beads are laid again once half the margin is walked, but not while a tick's publish is on its
+-- way here (`snap.rev ~= heard`): those frames carry the tick's work.
 local function OnUpdate(_, elapsed)
     local lm, x, y = ns.Env.Position()
     if not lm then return end
@@ -295,7 +290,7 @@ local function OnUpdate(_, elapsed)
         Update(false, false)
         if not shown then return end
     end
-    -- A turn sets every mark again: in the frames a tick's publish is still on its way here, the turn waits.
+    -- A turn sets every mark again, so it waits for those frames too.
     local f = vRot and snap.rev == heard and ns.Env.Facing() or lastF
     if x ~= lastX or y ~= lastY or f ~= lastF then
         Place(x, y, f)
@@ -310,19 +305,17 @@ local function OnUpdate(_, elapsed)
             end
         end
     end
-    -- A glide waits, as a turn does, for the frames of a tick: they carry the tick's work.
+    -- A glide waits for those frames, as a turn does.
     if glides and snap.rev == heard then Glide(elapsed) end
 end
 
--- Shows the trail for the snapshot as it stands, or hides it. A publish reads the view again (fresh); the
--- per-frame script does not. The beads are laid again when the way, the view or the player's reach changed, or
--- the player strayed from what is drawn.
+-- `fresh`: from a publish, so the view is read again. `force`: lays the beads again in any case.
 Update = function(fresh, force)
     local s = snap
     local leg = s.trip and s.leg
     local trail = leg and leg.kind == "walk" and leg.trail
-    -- A trail still straight between its entrances is not shown: the ground's own walk is on its way (5.5.8), and
-    -- the beads laid for the trip before it, a quiet replan's, lead until it comes.
+    -- A `raw` trail still runs straight between its entrances: the beads of the trip before it stay
+    -- until `Ground.Detail` has walked it.
     if s.state ~= "walking" or not trail or trail.n < 2 or trail.raw and not laidTrail or not s.options.miniTrail then return Hide() end
     local lm, x, y = ns.Env.Position()
     if not lm or lm ~= leg.from.landmass then return Hide() end
@@ -331,7 +324,7 @@ Update = function(fresh, force)
         local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
         if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
         -- The minimap's own scale changes without an event (Edit Mode), so the pixel is measured on each publish.
-        local ph, eff = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
+        local ph, eff = select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
         local u = 768 / ((ph and ph > 0 and ph or 768) * (eff and eff > 0 and eff or 1))
         if u ~= unit then
             Art(u)
@@ -351,7 +344,7 @@ Update = function(fresh, force)
         if dx * dx + dy * dy > M.ROAM * M.ROAM * vR * vR then View(x, y, vRot, vR, vW, vSq) end
         local f = vRot and (ns.Env.Facing() or lastF) or 0
         Lay(leg, x, y)
-        -- on a turning map every mark is set here, once, after the laying
+        -- Makes `Place` set every bead, which `Lay` leaves out on a turning map.
         if vRot then lastF = huge end
         Place(x, y, f)
     end

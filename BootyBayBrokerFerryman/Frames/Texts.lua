@@ -94,7 +94,7 @@ T.N_NO_HEARTH = "Ferryman will learn where your Hearthstone lands the next time 
 T.N_NO_GROUND = "Walking data for %s is missing, disabled or of another version: trips there can start and end only at its flight masters, docks and portals."
 T.N_STOP = "End the trip"
 
--- States
+-- States, shown in the header while no trip leads
 T.S_DEAD = "Resumes when you are alive"
 T.S_LOADING = "Waiting for the world..."
 T.S_INSTANCE = "Planning resumes outside"
@@ -143,6 +143,7 @@ T.E_OFF = "Ferryman is not running: its data did not load."
 T.E_NOWORLD = "That map has no place Ferryman can lead to."
 T.E_CURSOR = "Open the world map and point at a spot first."
 T.E_STITCHED = "No zone lies under that spot of the map to plan a trip to."
+T.E_NOGUIDE = "RestedXP is not loaded."
 T.STOPPED = "Trip ended."
 T.NO_TRIP = "There is no trip to end."
 T.OPTIONS_COMBAT = "The options open when the fight ends."
@@ -152,7 +153,6 @@ T.HELP_3 = "/ferry stop, steps, arrow, guide, pin, options, learned, bench, chec
 T.HELP_4 = "/ferry find [text] - search for a place"
 T.WAY_OURS = "/way plans a Ferryman trip."
 T.WAY_OTHER = "/way belongs to another addon (%s)."
-T.WAY_GAME = "/way is the game's own: /way <map id> <x> <y> places a map pin, which Ferryman can follow."
 T.STEPS_ON = "The steps are shown during a trip."
 T.STEPS_OFF = "The steps are hidden. /ferry steps shows them again."
 T.ARROW_ON = "The arrow is shown during a trip."
@@ -196,7 +196,7 @@ T.TIP_LEFT = "Left-click: plan a trip"
 T.TIP_RIGHT = "Right-click: open the options"
 T.TIP_DRAG = "Drag: move this button around the minimap"
 
--- What Ferryman has learned, bench, check
+-- Chat replies of /ferry learned, bench and check
 T.L_HEAD = "What Ferryman has learned:"
 T.L_NONE = "Nothing yet."
 T.L_LINE = "%s  [%s]"
@@ -213,7 +213,6 @@ T.L_PHASE_ABOUT = "%s: next departure estimated to within %s"
 T.L_PHASE_KEPT = "%s: departure times kept, not usable now"
 T.L_LANDING = "%s lands in %s"
 T.L_DOOR = "Entrance of %s"
-T.L_PORTAL = "Portal from %s to %s"
 T.L_QUESTS = "Quest places: %d"
 T.L_PLACES = "Places: %d"
 T.L_TRAVEL = "%d recent travel timings on this device"
@@ -236,7 +235,8 @@ T.CHECK_COORDS_NONE = "There is no map here to check against."
 T.CHECK_CLEAN = "The map, the minimap and the flight window are untouched."
 T.CHECK_DIRTY = "Not secure: %s.%s"
 T.CHECK_UNAVAILABLE = "This client cannot check that."
--- Keep the option labels in a separate constant pool while loading the text catalog.
+-- In a function of their own: Lua doubles a function's constant table as it fills, so two smaller
+-- tables leave less garbage at load than one.
 local function OptionTexts()
     T.OPT_TITLE = "Ferryman"
     T.OPT_PLANNER = "Travel planner"
@@ -323,7 +323,6 @@ T.FMT_COUNT = "%d:%02d"
 T.FMT_COUNT_H = "%d:%02d:%02d"
 
 local function Round(x, step) return floor(x / step + 0.5) * step end
--- Under 90 s in seconds; under 90 min in whole minutes (at least 2); else hours and minutes.
 function T.Time(seconds)
     seconds = max(seconds, 0)
     if seconds < 90 then return format(T.FMT_SEC, Round(seconds, 1)) end
@@ -331,7 +330,6 @@ function T.Time(seconds)
     if seconds < 5400 then return format(T.FMT_MIN, max(minutes, 2)) end
     return format(T.FMT_HOUR, floor(minutes / 60), minutes % 60)
 end
--- A countdown, to the second: under a minute in seconds, then minutes and seconds, from an hour hours too.
 function T.Count(seconds)
     seconds = Round(max(seconds, 0), 1)
     if seconds < 60 then return format(T.FMT_SEC, seconds) end
@@ -351,13 +349,7 @@ local RIDE = {
     flight = "RIDE_FLIGHT", boat = "RIDE_BOAT", zeppelin = "RIDE_ZEPPELIN", tram = "RIDE_TRAM", portal = "RIDE_PORTAL",
     hearth = "RIDE_CAST", spell = "RIDE_CAST",
 }
-local function ShownTrip()
-    local driver = ns.Driver
-    local snapshot = driver and driver.Snapshot and driver.Snapshot()
-    return snapshot and snapshot.trip or nil
-end
 function T.SpellName(id) return C_Spell.GetSpellName(id) or ("#" .. tostring(id)) end
--- A spell leg names the item it uses, else the spell; both names come from the client.
 local function CastName(leg)
     if leg.item and leg.item > 0 then
         local name = C_Item.GetItemNameByID(leg.item)
@@ -367,26 +359,25 @@ local function CastName(leg)
     end
     return T.STEP_SPELL, T.SpellName(leg.ref)
 end
--- trip is optional: the trip the leg belongs to, else the trip on screen. A walk is named by what it leads to:
--- the ride or lift after it, the spot where the ground ends before the swim that ends the trip, or the trip's end.
+-- A walk of `trip` is named after what it leads to: the ride or lift after it, the last spot on land
+-- before a swim, or the trip's end.
 function T.Step(leg, isLast, trip)
     local kind, name = leg.kind, leg.toName or ""
     if kind == "walk" then
-        trip = trip or ShownTrip()
-        if trip and trip.shore and leg == trip.legs[1] then
+        if trip.shore and leg == trip.legs[1] then
             return format(T.STEP_SWIM_SHORE, T.Yards(leg.swim))
         end
-        for k = 1, trip and not isLast and trip.n - 1 or 0 do
+        for k = 1, not isLast and trip.n - 1 or 0 do
             if trip.legs[k] == leg then
                 local after = trip.legs[k + 1]
                 return after.kind == "walk" and T.STEP_WALK_SPOT or T.Step(after, k + 1 == trip.n, trip)
             end
         end
-        if trip and trip.swim then
+        if trip.swim then
             return format(T.STEP_SWIM_GOAL, T.Yards(leg.swim))
-        elseif trip and trip.moved then
+        elseif trip.moved then
             return T.STEP_WALK_SPOT
-        elseif trip and trip.dest and trip.dest.kind == "entrance" then
+        elseif trip.dest.kind == "entrance" then
             return T.STEP_WALK_DOOR
         end
         return T.STEP_WALK_GOAL
@@ -401,25 +392,23 @@ function T.Step(leg, isLast, trip)
     return format(T["STEP_" .. string.upper(kind)], name)
 end
 function T.Riding(leg)
-    local kind = leg.kind
-    if kind == "lift" then return T.RIDE_LIFT end
-    if RIDE[kind] then return format(T[RIDE[kind]], leg.toName or "") end
-    return T.Step(leg, false)
+    if leg.kind == "lift" then return T.RIDE_LIFT end
+    return format(T[RIDE[leg.kind]], leg.toName or "")
 end
--- An untimed crossing waits half a period. "phaseEst" also marks the period as an estimate.
+-- `phase` and `phaseEst`: an untimed crossing says its period, which `phaseEst` calls an estimate.
 local TAG = { unconfirmed = "TAG_UNCONFIRMED", landing = "TAG_LANDING", estimate = "TAG_DEPARTURE", tram = "TAG_TRAM",
     flight = "TAG_FLIGHT", tramEnds = "TAG_TRAM_ENDS", tramBoth = "TAG_TRAM_BOTH",
     lift = "TAG_LIFT", timetable = "TAG_TIMETABLE" }
 function T.Tag(leg)
     local tag = leg.tag
     if tag ~= "phase" and tag ~= "phaseEst" then return T[TAG[tag]] or "" end
-    return T.Pier(2 * (leg.wait or 0), "every", tag == "phaseEst")
+    return T.Pier(leg.period, "every", tag == "phaseEst")
 end
--- Under a leg waited for at its pier (5.5.11 P7): what comes next there, else its tag.
 function T.Under(leg, count, what, source)
     return count and T.Pier(count, what, leg.tag == "phaseEst", source) or T.Tag(leg)
 end
--- Outside reports never establish that the zeppelin is boarding.
+-- A report from another player or addon never shows that the vessel is boarding, so its text only
+-- says when it arrives or leaves.
 function T.Pier(seconds, what, est, source)
     if what == "every" then return format(T.PIER_EVERY, T.Time(seconds)) .. (est and "\n" .. T.TAG_TIMETABLE or "") end
     local label = source == "nearby" and T.PIER_NEARBY or source == "community" and T.PIER_COMMUNITY
@@ -434,17 +423,13 @@ function T.Pier(seconds, what, est, source)
     if what == "arrives" then return T.Lands(seconds, true) end
     return seconds < 0.5 and T.LEAVES_NOW or format(T.PIER_BOARD, T.Count(seconds))
 end
--- A flight's landing (INTERFACES 5.5.13), or a vessel's arrival at its next call, counted down.
 function T.Lands(seconds, vessel)
     if seconds < 0.5 then return vessel and T.PIER_ARRIVING or T.LANDS_NOW end
     return format(vessel and T.PIER_ARRIVES or T.LANDS_IN, T.Count(seconds))
 end
 
--- Who has /way (INTERFACES 10.2): Ferryman, the game's own map pin command, or another addon.
-function T.Way(owner)
-    if owner == "MAPPIN" then return T.WAY_GAME end
-    return owner and format(T.WAY_OTHER, owner) or T.WAY_OURS
-end
+-- `owner` is the slash key that has /way, nil for Ferryman's.
+function T.Way(owner) return owner and format(T.WAY_OTHER, owner) or T.WAY_OURS end
 
 local DOCK = { boat = "DOCK_BOAT", zeppelin = "DOCK_ZEPPELIN", tram = "DOCK_TRAM" }
 function T.Dock(entry) return format(T[DOCK[entry.kind]], entry.name) end

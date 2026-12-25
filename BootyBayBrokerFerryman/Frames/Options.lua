@@ -19,8 +19,8 @@ local function Yards(v)
     return T.Yards(v)
 end
 
--- INTERFACES section 9, in the order of the page: key, default, then for a number its range, step and label;
--- under names the switch a row hangs under.
+-- Key, default, and for a number its least, greatest, step and label; `under`: the switch it
+-- depends on. Defaults and ranges must match `OPTIONS` in the Ledger.
 local ROWS = {
     { "planner", true },
     { "arrow", true },
@@ -63,14 +63,13 @@ end
 -- A row the client cannot honour is not built.
 local function Supported(key)
     if key == "followPin" or key == "drivePin" then
-        -- Only the game's own switch: whether the map in view takes a pin is asked each time it is used (Pin).
+        -- Only the game's own rule: whether the map in view takes a pin is asked at each use.
         local rule = Enum.GameRule and Enum.GameRule.WorldMapTrackingPinDisabled
         return not (rule and C_GameRules.IsGameRuleActive(rule))
     elseif key == "followGuide" then
         return ns.Guide.present
     elseif key == "caution" then
-        -- The walking data tells risky ground apart; it loads with the first trip, so a companion that is
-        -- installed (not yet refused) offers the option.
+        -- Only the walking data knows risky ground. It may load later: an installed one will do.
         return ns.Env.GroundOffered()
     end
     return true
@@ -134,8 +133,7 @@ local function Build()
                 ranges[key] = row
             end
             local setting = Settings.RegisterAddOnSetting(category, variable, key, store, type(default), label, default)
-            -- For a variable another addon holds, the client hands back whatever its last registration made
-            -- (a setting of ours, or a row): only a setting of this variable is used.
+            -- When another addon holds this variable's name, the client returns something else.
             if setting and setting.GetVariable and setting:GetVariable() == variable then
                 local init
                 if key == "caution" then

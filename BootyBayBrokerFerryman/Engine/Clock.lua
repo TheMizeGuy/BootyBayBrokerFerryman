@@ -1,7 +1,8 @@
 local ADDON, ns = ...
 
--- Timetable arithmetic (INTERFACES 3.2 and 4.3). Moments are server-time seconds. A timetable's period and sigma are
--- what the player's rides proved; a prior { period, sigma } is the shipped row's claim, off once wide names its period.
+-- Timetable arithmetic, in seconds of server time. `phase` is the moment of one departure, `sigma`
+-- the error of the period in seconds a lap. A timetable holds what the player's rides showed. A
+-- `prior` is what the shipped data claims, ignored once `tt.wide` names its period.
 local M = {}
 ns.Clock = M
 
@@ -10,11 +11,12 @@ M.MISS = 15
 M.SIGMA_TABLE = 0.005
 M.SIGMA_DEFAULT = 0.15
 M.STRIKES = 2
--- Seconds a lap of doubt in a shipped period marked estimated that states none: over MISS - PHASE_U0, so one ride never counts it.
+-- For a shipped period that is itself an estimate. It has to exceed `MISS - PHASE_U0`, or a single
+-- ride would already give a countdown to the second.
 M.SIGMA_ESTIMATED = 15
--- Whether a timetable known only as an estimate is shown as one ("about"); false shows it untimed (decision 137).
+-- False shows a vessel with only an estimated timetable as untimed, instead of "about".
 M.ESTIMATES = true
--- Seconds after the last ride that a prior no ride has confirmed carries an estimate.
+-- Seconds after the last ride for which a prior that no ride has confirmed still gives an estimate.
 M.UNSURE = 86400
 
 local floor, huge, abs, max = math.floor, math.huge, math.abs, math.max
@@ -38,30 +40,18 @@ function M.Valid(tt)
         and (tt.wide == nil or Finite(tt.wide)) and (tt.off == nil or tt.off == true) and (tt.sure == nil or Finite(tt.sure))
 end
 
--- The sigma a lap of a timetable the rides have not refined: the shipped table's doubt, or the prior's when wider.
+-- The `sigma` to start with, until rides refine it.
 function M.Start(period, prior) return max(M.SIGMA_TABLE * period, prior and prior.sigma or 0) end
 
--- The period and sigma a lap the clock goes by: the prior's while it is in force and surer than the rides.
 function M.Best(tt, prior)
     if prior and tt.wide ~= prior.period and prior.sigma < tt.sigma then return prior.period, prior.sigma end
     return tt.period, tt.sigma
 end
 local Best = M.Best
 
-function M.Uncertainty(tt, now, prior)
-    if not tt.phase then return huge end
-    local p, sigma = Best(tt, prior)
-    return M.PHASE_U0 + sigma * max(0, now - tt.seen) / p
-end
-
-function M.Usable(tt, now)
-    return M.Uncertainty(tt, now) <= tt.period / 4
-end
-
--- What may be shown at now on client build: false, or { period, phase, u, tier, sigma, at } that Next and Arrive read
--- as a timetable. "count": the rides alone, on this build, within MISS a lap ahead; "about": the best within a quarter
--- period a lap ahead (M.ESTIMATES), on the prior only while no strike stands and, until a fit on its count confirmed
--- it (sure), for UNSURE after the last ride.
+-- What may be shown now, or false. "count" is good for a countdown: this build's rides alone,
+-- within `MISS` seconds a lap ahead. "about" is an estimate good to a quarter of the period, and
+-- may rest on the prior. `u` is the uncertainty in seconds.
 function M.View(tt, now, build, prior, out)
     if not tt.phase then return false end
     local age, p, sigma, tier = max(0, now - tt.seen), tt.period, tt.sigma, "count"
@@ -77,14 +67,13 @@ function M.View(tt, now, build, prior, out)
     return out
 end
 
--- A view's uncertainty at t (u0 its own when not given), grown from its moment at its sigma a lap; false once past a
--- quarter period.
+-- The uncertainty at `t`, which grows by `sigma` a lap. False past a quarter of the period.
 function M.UAt(view, t, u0)
     local u = (u0 or view.u) + (view.at and view.sigma or 0) * max(0, t - (view.at or t)) / view.period
     return u <= view.period / 4 and u
 end
 
--- The earliest phase + off + k * period at or after t; the two corrections absorb rounding of the division.
+-- The first departure at or after `t`. The two corrections absorb the rounding of the division.
 function M.Next(tt, off, t)
     local p = tt.period
     local base = tt.phase + off
@@ -103,20 +92,10 @@ function M.Arrive(tt, off, ride, u, t)
     return Next(tt, off, t + u) + ride + u
 end
 
-function M.ArriveUnknown(period, ride, t)
-    return t + period / 2 + ride
-end
-
-function M.SetPeriod(tt, period, sigmaFraction)
-    tt.period = period
-    tt.sigma = sigmaFraction * period
-end
-
--- A ride's departure dep, observed at now on build. The laps are counted at Best's period. Only the rides earn the
--- count: a ride of another build, one too many laps on, or one that fits only because the prior counted its laps
--- anchors the phase alone (the last clears the strikes); one the rides alone can count refines, its period taken
--- when surer and inside lo .. hi; one that contradicts starts the rides again at the shipped period, a strike when
--- the prior counted it, and STRIKES of those put the prior out of force. Returns the result, the laps and the miss.
+-- Takes in a departure that a ride showed. Only a ride whose laps the rides alone can count refines
+-- the period. One that needed the prior for that, or came from another build or too many laps
+-- later, moves only the phase. One that contradicts starts again from the shipped period, and
+-- `STRIKES` of those that the prior had counted put the prior out of use.
 function M.Observe(tt, dep, now, build, prior, shipped, lo, hi)
     local was, u0 = tt.build, M.PHASE_U0
     tt.build = build

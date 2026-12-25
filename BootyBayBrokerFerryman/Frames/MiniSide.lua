@@ -12,7 +12,8 @@ M.MARGIN = 0.15         -- of the view radius, as MiniTrail's: dots are laid thi
 M.ROAM = 8              -- view radii the canvas may wander from where it started before it starts anew
 M.STILL = 0.2           -- seconds without a step after which the dots settle on whole pixels
 M.ART = "Interface\\AddOns\\" .. ADDON .. "\\Art\\"
--- The sizes the art is drawn at, in physical pixels: a dot is shown texel for pixel, never scaled.
+-- The side trail on the minimap: a walk to a point another addon handed over. Its dots come in
+-- these sizes, in pixels, and are never scaled: the client has no mipmaps for addon textures.
 M.DOT_SIZES = { 3, 4, 5, 6, 7, 8, 10, 12 }
 
 local floor, huge, min = math.floor, math.huge, math.min
@@ -21,7 +22,7 @@ local frame, canvas, mask, Nearest, Skin
 -- Dot n of the way (n pitches before its end) is drawn by texture n % DOTS + 1 for as long as it is laid.
 local dots, slotN, slotX, slotY, slotOn, slotLaid = {}, {}, {}, {}, {}, {}
 local shown, snap = false, nil
--- The view the dots are laid for, read on each publish.
+-- The view the dots are laid for: turning, radius in yards, width, square (or an addon's mask).
 local vRot, vR, vW, vSq = false, 0, 0, false
 -- UI units of one physical pixel and of one pitch; UI units a yard; the world point the canvas' centre stands for.
 local unit, pitchU, scale, ox, oy = 0, M.PITCH, 1, 0, 0
@@ -45,7 +46,7 @@ local function Whole(v)
     return floor(v / unit + 0.5) * unit
 end
 
--- A dot's place on the canvas for world point (x, y), whole pixels on a fixed map, as MiniTrail's marks.
+-- World x grows north, y west. Whole pixels on a fixed map, so that all dots are drawn alike.
 local function Put(tex, x, y)
     local e, north = oy - y, x - ox
     local sx, sy = e * cosF + north * sinF, north * cosF - e * sinF
@@ -53,16 +54,13 @@ local function Put(tex, x, y)
     tex:SetPoint("CENTER", canvas, "CENTER", sx, sy)
 end
 
--- Lays a dot every pitch counted from the end of the side trail's way, from the player's foot point on it (the
--- tick's Trip.Advance) to SHORT pitches before the end, while textures last and the way stays in reach. Counted
--- from the end, every dot is fixed on the ground: walking on moves none, and a dot where it was is not set again.
--- On a turning map Update sets every dot after the laying.
+-- Counted from the way's end, every dot is fixed on the ground: walking on moves none.
 local function Lay(side, x, y)
     local trail = side.walk.trail
     local sx, sy, far, last = trail.x, trail.y, trail.far, trail.n
     local total, pitch, m = far[last], pitchU / scale, side.walk.i
     m = m < 1 and 1 or m > last - 1 and last - 1 or m
-    -- never from behind the foot's stretch, nor past the way's start
+    -- `foot` may be left from another way: never start behind stretch `m`.
     local n, left = floor(min(side.foot, total - far[m]) / pitch), M.DOTS
     local reach = vR * (1 + M.MARGIN) * (vSq and 1.4143 or 1)      -- a square map shows its corners
     reach = reach * reach
@@ -121,8 +119,7 @@ local function Art(u)
     end
 end
 
--- One level over the trip's own frame, which a child of the minimap is given as this one is: a dot drawn on a
--- bead hides neither.
+-- One level over the trip's frame: a dot drawn on a bead hides neither.
 local function Create()
     Nearest, Skin = ns.MiniTrail.Nearest, ns.MiniTrail.Skin
     frame = CreateFrame("Frame", "FerrymanMiniSide", Minimap)
@@ -173,21 +170,19 @@ local function OnUpdate(_, elapsed)
     end
 end
 
--- Shows the side trail for the snapshot as it stands, or hides it. The dots are laid again when the side trail,
--- the view or the pixel changed, the frame is shown again, or the player has walked half the margin.
 local function Update()
     local side = snap.side
     local trail = side and side.walk.trail
     if not trail or trail.n < 2 or not snap.options.miniTrail then return Hide() end
     local lm, x, y = ns.Env.Position()
     if not lm or lm ~= side.landmass then return Hide() end
-    -- A loop of its own source is the route, and the minimap draws that once: while dots of it are there, none of
-    -- these (6.12).
+    -- An addon may hand over one route as a loop and as a side trail. While dots of the loop are in
+    -- view it is drawn once, as the loop.
     local loop = snap.loop
     if loop and loop.source == side.source and ns.MiniLoop.laid > 0 then return Hide() end
     local rot, r, w, sq = ns.Env.MinimapRotates(), ns.Env.MinimapRadius(), Minimap:GetWidth(), ns.Others.Shape()
     if Hidden(r) or Hidden(w) or r <= 0 or w <= 0 then return Hide() end
-    local ph, eff = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
+    local ph, eff = select(2, GetPhysicalScreenSize()), frame:GetEffectiveScale()
     local u = 768 / ((ph and ph > 0 and ph or 768) * (eff and eff > 0 and eff or 1))
     if u ~= unit then
         Art(u)
@@ -206,19 +201,18 @@ local function Update()
         if dx * dx + dy * dy > M.ROAM * M.ROAM * vR * vR then View(x, y, vRot, vR, vW, vSq) end
         local f = vRot and (ns.Env.Facing() or keep) or 0
         Lay(side, x, y)
-        -- on a turning map every dot is set here, once, after the laying
+        -- Makes `Place` set every dot, which `Lay` leaves out on a turning map.
         if vRot then lastF = huge end
         Place(x, y, f)
     end
 end
 
--- Called by MapTrail.OnChange with every publish, first: this module does not subscribe.
+-- MapTrail hands this every publish, after MiniLoop: `Update` reads `MiniLoop.laid`.
 function M.OnChange(s, what)
     snap = s
     local side, loop = s.side, s.loop
     local rev, lrev = side and side.walk.trail and side.rev or false, loop and loop.rev or false
-    -- A notice changes nothing, unless a change of the side trail or the loop was marked with it and so published as
-    -- the notice.
+    -- A notice outranks the tick that marks a change of the side trail or the loop.
     if what == "notice" and rev == heard and lrev == heardLoop then return end
     heard, heardLoop = rev, lrev
     if not frame then

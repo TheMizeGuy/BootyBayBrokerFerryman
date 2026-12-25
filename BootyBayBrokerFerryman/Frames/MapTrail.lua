@@ -5,16 +5,17 @@ ns.MapTrail = M
 
 M.MAX_LINES = 400
 M.SIDE_LINES = 64       -- the side trail's dots, after the trip's lines
--- Lines are solid colour: the flight-map line art's visible core is near black, so no tint would show on it.
+-- The trip and the side trail on the world map. Lines are solid colour: the client's flight-map
+-- line art is near black at its core, so no tint would show on it.
 M.PIXELS = 3
 M.SETTLE = 0.1
--- Work a zoom may do in one frame: the scale read and the script switch leave ten of the dozen calls, nine while the
--- marks' pins are shown, whose scale the zoom sets.
+-- Client calls a settling zoom may make in one frame: with the two around them a dozen, the most
+-- allowed. Marks on the map use up one of them.
 M.FRAME_CALLS = 10
 M.STOP_SIZE = 14
 M.DEST_SIZE = 30
 M.MARGIN = 0.05
--- A dot of the side trail: a line DOT physical pixels long (and PIXELS thick) every DOT_PITCH, from its end.
+-- In physical pixels: how long a dot is, and from one to the next.
 M.DOT = 3
 M.DOT_PITCH = 6
 
@@ -45,12 +46,11 @@ local scale, thick, pinsDone, linesDone, dotsDone, settle, running = 1, 1, 0, 0,
 
 -- Line thickness in canvas units that shows PIXELS physical pixels at the canvas's current effective scale.
 local function Thickness()
-    local ph = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize())
+    local ph = select(2, GetPhysicalScreenSize())
     return M.PIXELS * 768 / ((ph and ph > 0 and ph or 768) * (frame:GetEffectiveScale() or 1))
 end
 
--- A line from (x1, y1) to (x2, y2) in canvas units, unless cap lines are drawn; a dot of the side trail sits on
--- the layer's sublevel 1, over the trip's lines.
+-- `cap`: the most lines. A dot of the side trail goes on sublevel 1, over the trip's lines.
 local function Segment(x1, y1, x2, y2, kind, cap)
     local lo, hiX, hiY = -M.MARGIN, (1 + M.MARGIN) * cw, (1 + M.MARGIN) * ch
     if ns.MapPath.stitched then lo, hiX, hiY = -huge, huge, huge end      -- the stitched map shows past the host
@@ -86,7 +86,6 @@ local function Segment(x1, y1, x2, y2, kind, cap)
     end
 end
 
--- Every polyline thinned by the same stride, each keeping its last point, so the whole fits MAX_LINES.
 local function Emit()
     local P = ns.MapPath
     local stride, first, last, kind, px, py = P.Stride(M.MAX_LINES), P.first, P.last, P.kind, P.x, P.y
@@ -101,16 +100,15 @@ local function Emit()
     end
 end
 
--- The side trail's dots after the trip's lines: each a line from the point d canvas units before a side
--- polyline's end to the point len further back, one every pitch from the end; SIDE_LINES at most, so a long way
--- loses its near end.
+-- From the end back towards the player, so that a way too long for `SIDE_LINES` loses its near end.
 local function Dots()
     local P = ns.MapPath
     local px, py, u = P.x, P.y, thick / M.PIXELS
     local len, pitch, cap = M.DOT * u, M.DOT_PITCH * u, tripLines + M.SIDE_LINES
     used = tripLines
     for p = P.n + 1, P.m do
-        -- point j lies e units before the end; the dot's start (x1, y1) once its d is passed, then its end
+        -- `e`: the way from the end back to point `j`. `d`: to the next dot's start, or to its end
+        -- once `x1` is set.
         local j, e, d, x1, y1 = P.last[p], 0, 0, false, 0
         while j > P.first[p] and used < cap do
             local dx, dy = px[j - 1] - px[j], py[j - 1] - py[j]
@@ -184,7 +182,6 @@ local function Place(holder, place)
     holder:Show()
 end
 
--- One stop pin where a leg ends and another begins (two at one point become one), and the destination pin.
 local function Pins(trip)
     local lastX, lastY
     for i = trip.at, trip.n - 1 do
@@ -211,7 +208,7 @@ local function Pins(trip)
     end
     Scale(destPin)
     local d = trip.dest
-    -- RestedXP marks its own target on the map: a trip that follows it puts no pin over that.
+    -- RestedXP marks its own target and the game marks the body, so neither gets a pin.
     if d and (d.source == "guide" or d.kind == "corpse") then return destHolder:Hide() end
     Place(destHolder, (d and d.landmass) and d or trip.legs[trip.n].to)
 end
@@ -230,8 +227,7 @@ local function HideFrom()
     for k = usedPins + 1, nPins do holders[k]:Hide() end
 end
 
--- What was drawn: the trip (false: none) and its trails, the side trail's and the loop's rev. Nothing of an ended
--- trip is kept.
+-- What was drawn, to tell later whether it is out of date. Nothing of an ended trip is kept.
 local function Remember(trip, rev, loop)
     drawnRev, drawnLoop = rev, loop
     if not trip then
@@ -244,7 +240,6 @@ local function Remember(trip, rev, loop)
     for i = 1, trip.n do seenTrail[i] = trip.legs[i].trail end
 end
 
--- Nothing drawn, so nothing to settle.
 local function Clear()
     used, usedPins = 0, 0
     HideFrom()
@@ -257,14 +252,13 @@ local function Clear()
     end
 end
 
--- The rev of the snapshot's side trail when it has a trail to draw, else false.
 local function SideRev(snap)
     local side = snap and snap.side
     return side and side.walk.trail and side.rev or false
 end
 local function LoopRev(snap) return snap and snap.loop and snap.loop.rev or false end
 
--- A trail traced after the trip was adopted arrives without a publish of its own.
+-- A trail may be traced after the trip was taken.
 local function TrailsChanged(trip)
     if not trip then return drawnTrip ~= false end
     if trip ~= drawnTrip or trip.n ~= seenLegs then return true end
@@ -274,7 +268,7 @@ local function TrailsChanged(trip)
     return false
 end
 
--- The drawing is of another map, canvas size or thickness, or of a change while the map was hidden.
+-- Whether the drawing is out of date.
 local function Moved()
     local canvas = WorldMapFrame:GetCanvas()
     return dirty or curMap ~= WorldMapFrame:GetMapID() or cw ~= canvas:GetWidth() or ch ~= canvas:GetHeight()
@@ -308,8 +302,8 @@ local function Draw()
     drawnT = ns.Env.Now()
 end
 
--- The map's callbacks: a map change calls the size callback, then the map change, then on show the refresh;
--- only the first that finds the drawing out of date draws (the size callback leaves a new map to the next).
+-- A map change calls the size callback, then the map change, then, when the map shows, the refresh.
+-- Only the first that finds the drawing out of date draws.
 local function Refresh()
     local snap = ns.Driver.Snapshot()
     local trip, rev, loop = snap and snap.trip, SideRev(snap), LoopRev(snap)
@@ -319,8 +313,7 @@ local function Refresh()
     end
 end
 
--- A new side trail or loop beside the trip drawn, on the map, canvas and thickness drawn: only what changed is laid
--- again.
+-- Lays again only what changed beside a trip already drawn.
 local function Relay(snap, rev, loop)
     if not WorldMapFrame:IsShown() or Moved() then return Draw() end
     if rev ~= drawnRev then
@@ -336,9 +329,8 @@ local function Resized()
     if curMap == WorldMapFrame:GetMapID() then Refresh() end
 end
 
--- Runs only while a zoom settles: the pins counter-scaled (the destination pin first), then, once the scale has held
--- for SETTLE seconds, every line's thickness and then every loop dot's, each on a cursor of its own (a draw between two
--- frames may change the pool's count); never more than FRAME_CALLS calls in one frame, one fewer with marks shown.
+-- Runs while a zoom settles: the pins first, then, once the scale has held, the lines and the
+-- loop's dots. Each has a cursor of its own, because a draw in between may change their numbers.
 local function Settle(_, elapsed)
     local marks = ns.MapMarks
     local budget = M.FRAME_CALLS - (marks and marks.pins > 0 and 1 or 0)
@@ -376,7 +368,7 @@ local function OnScale(self)
     local s = self:GetMap():GetCanvasScale()
     if not s or s <= 0 or s == scale then return end
     scale = s
-    -- With nothing drawn there is nothing to settle: the next draw counter-scales its pins and sets its thickness.
+    -- Nothing is drawn: the next draw sets its own scale and thickness.
     if not wanted then return end
     local marks = ns.MapMarks
     if marks and marks.pins > 0 then marks.Scale(s) end
@@ -393,7 +385,7 @@ local function Create()
     local canvas = WorldMapFrame:GetCanvas()
     frame = CreateFrame("Frame", "FerrymanMapTrail", canvas)
     frame:SetAllPoints(canvas)
-    -- Under the game's own map pin, whose hover and clicks stay the game's: the pins one level under it, the lines two.
+    -- One level under the game's own map pin, the lines two: its hover and clicks stay the game's.
     pinLevel = WorldMapFrame:GetPinFrameLevelsManager():GetValidFrameLevel("PIN_FRAME_LEVEL_WAYPOINT_LOCATION") - 1
     frame:SetFrameLevel(pinLevel - 1)
     provider = CreateFromMixins(MapCanvasDataProviderMixin)
@@ -404,10 +396,10 @@ local function Create()
     WorldMapFrame:AddDataProvider(provider)
 end
 
--- The stitched map said its view came or went (Others): the trip, the side trail and the loop drawn again once.
 function M.Redraw() if frame and wanted then dirty = true; Draw() end end
 function M.OnChange(snap, what)
-    -- The minimap's loop, side trail and another addon's marks first; a fault there never keeps the trip off the map.
+    -- The loop before the side trail, which asks whether the loop's dots are in view. A fault here
+    -- never keeps the trip off the map.
     local ok, err = pcall(ns.MiniLoop.OnChange, snap, what)
     if not ok then geterrorhandler()(err) end
     ok, err = pcall(ns.MiniSide.OnChange, snap, what)
@@ -417,13 +409,13 @@ function M.OnChange(snap, what)
         if not ok then geterrorhandler()(err) end
     end
     local rev, loop = SideRev(snap), LoopRev(snap)
-    -- A change of the side trail or the loop marked with a notice is published as the notice: drawn as a tick.
+    -- A notice outranks the tick that marks a change of the side trail or the loop.
     if what == "notice" then
         if rev == drawnRev and loop == drawnLoop then return end
         what = "tick"
     end
     local want = (snap.trip or rev or loop) and snap.options and snap.options.mapTrail and true or false
-    -- A side trail and a loop come and go on ticks: a tick that changes what is wanted is handled as any publish.
+    -- A side trail or a loop comes and goes on ticks, so a tick can change `wanted` too.
     if what == "tick" and want == wanted then
         if not (frame and want) then return end
         if TrailsChanged(snap.trip) then return Draw() end

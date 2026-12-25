@@ -7,11 +7,12 @@ ns.Work = M
 M.SLICE_MS = 1.5
 M.COMBAT_SLICE_MS = 0.75
 M.STRETCH_MS = 0.5
--- a plan's: the one resume a slice may run past its end (STRETCH_MS) keeps a frame inside the 2 ms worst frame
+-- The last resume may run `STRETCH_MS` over, so 1.5 keeps a plan's frame within 2 ms.
 M.PLAN_SLICE_MS = 1.5
 M.PLAN_COMBAT_SLICE_MS = 1.0
 
--- the stretch a slice allows for: the longest of the job's last WINDOW resumes, so one long resume is forgotten
+-- A slice leaves room for the longest of the job's last `WINDOW` resumes, so that one slow resume
+-- is soon forgotten. Before `TRUSTED_RESUMES` it assumes `STRETCH_MS`.
 local MIN_STRETCH, TRUSTED_RESUMES, WINDOW = 0.1, 8, 16
 local PRIORITY = { find = 0, plan = 1, read = 2, trace = 2, side = 2, detail = 3, survey = 4, estimate = 5, prove = 6, bench = 7 }
 
@@ -31,7 +32,7 @@ local function Call(fn, a, b)
     end
 end
 
--- Records only; delivery waits for the end of the slice. Only the job being resumed can call it.
+-- Only records. The sinks run after the slice, outside the coroutine, and may start or cancel jobs.
 local function Emit(what, value)
     local job = running
     local n = job.n + 1
@@ -74,7 +75,6 @@ local function Deliver(job)
     job.n = 0
 end
 
--- The slice of a job of that kind, in or out of combat.
 function M.Slice(kind, inCombat)
     if kind == "plan" then return inCombat and M.PLAN_COMBAT_SLICE_MS or M.PLAN_SLICE_MS end
     return inCombat and M.COMBAT_SLICE_MS or M.SLICE_MS

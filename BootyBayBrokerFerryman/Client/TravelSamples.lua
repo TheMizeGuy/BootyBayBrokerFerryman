@@ -1,6 +1,7 @@
 local ADDON, ns = ...
 
--- Completed, directly observed rides. The sequence and start time stay in the local ledger.
+-- Times the rides that the player took from start to end. The desktop app can share them, without
+-- `seq`, `n` and `at`.
 local M = {}
 ns.TravelSamples = M
 
@@ -31,7 +32,7 @@ function M.Window()
     for slot in pairs(direct) do direct[slot] = nil end
     source, choice = false, false
 end
--- Only complete, one-hop choices in this particular flight window are eligible.
+-- The direct flights that the open flight window offers, by slot. Only these are timed.
 function M.Direct(slot, from, to)
     if db then source, direct[slot] = net.StopOfNode(from), net.StopOfNode(to) end
 end
@@ -47,7 +48,8 @@ function M.Forget()
     return n
 end
 
--- Any game build records, each row naming it; which builds may be shared is the desktop app's call (decision 169).
+-- Every game build records, and each row names its own; the desktop app decides which it shares.
+-- `seq` outlives the rows, because the app skips numbers up to the last one it has taken.
 function M.Attach(saved, build, network)
     Cancel()
     net, loading = network or ns.Net, false
@@ -144,7 +146,7 @@ function M.Tick(env)
     end
 end
 
--- The crossing was observed to the next dock. A disagreement with the timetable is useful evidence.
+-- Recorded even when it disagrees with the timetable, because that shows a changed schedule.
 function M.Vessel(ride, env, endT)
     local d = dropped
     dropped = false

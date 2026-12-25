@@ -32,8 +32,7 @@ local function Enabled()
     return o.planner and o.arrivalTimes
 end
 
--- Keep only the last discarded observation time for each source at this landing.
--- Walking into a zone says nothing about a rider we have yet to meet there.
+-- Keeps the time of each provider's dropped observation, so the same one is not taken again.
 local function Drop(s)
     local history = polls[s.key] or {}
     for name, seen in pairs(s.confirmed) do history[name] = seen end
@@ -51,8 +50,8 @@ function M.OptionChanged()
     shareAfter, sharedRide = ns.Env.Now(), false
 end
 
--- Only a complete ride under one permission can supply an answer. A loading screen
--- on the crossing clears old reports but does not start a new permission.
+-- A ride is shared only when the switches stayed on from departure to landing. A loading screen
+-- does not move `shareAfter`, because a crossing can have one.
 function M.Boarded(depart)
     sharedRide = depart and depart > shareAfter and Enabled() and ns.Ledger.Options().shareTimes and depart or false
 end
@@ -64,7 +63,7 @@ function M.Current(v)
     return not moving and not (saved and saved.offLayer) and (change == 0 or ridden[v] ~= nil)
 end
 
--- Persist only the fact that the old phase cannot be used, without recording a layer or a transfer time.
+-- Marks the times learned on the layer the player left, or a reload would bring them back.
 function M.Save()
     if not realmData or not (moving or change > 0) then return end
     for path, tt in pairs(realmData.phases) do
@@ -182,8 +181,8 @@ local function Gap(a, b, p)
     return abs((abs(a - b) + p / 2) % p - p / 2)
 end
 
--- Use a real departure with the least total circular error. Even a chain of close neighbours can
--- contain incompatible ends. Do not resolve such a split by the number of reports on either side.
+-- Takes the observed phase nearest to all the others, measured around the lap. Any two that differ
+-- by more than `SPREAD` seconds leave the stop untimed: never let the larger number of reports win.
 local function Resolve(s, list, direct, now, out)
     local p, best, score, spread = s.period, nil, math.huge, 0
     for who, row in pairs(list) do

@@ -8,31 +8,33 @@ M.WHATIF_CAP, M.UNREAD_MIN, M.CAL_MS, M.pops = 4000, 60, 5.5, 0
 M.POPS, M.PROBE = 32, 2     -- pops between two pauses of a run in a job; grains of the goal's search run first (4.6.2)
 
 local huge, max, min, sqrt = math.huge, math.max, math.min, math.sqrt
--- Label 2p - 1 is place p reached by a ride or a cast, label 2p is p reached by a walk or, for a flight on, a cast.
+-- Finds the earliest arrival. Place p has two labels: 2p - 1 when a ride or a cast reached it, 2p
+-- for a walk. A cast sets both, because a flight on from it is no change of flights.
 local lab, from, via, fly = {}, {}, {}, {}
--- The places a walk can still improve, per landmass: one leaves when a label is settled, a flight's (late) with its walk's or X after its ride's.
+-- The places a walk can still reach sooner, by landmass. One that flights leave stays listed for
+-- `X` seconds after its ride label is settled (`late`), or, with `X` -1, until its walk label is.
 local open, slot, late = {}, {}, {}
 local size, heap, work, cap, root, Arrive, Make = 0, false, 0, 0, 0
--- The walks of the two temporary places, and the same without risk ground for the safer what-if.
+-- Padded seconds of the walks; those not marked `Ok` are bounds. `safe`: only walks without risk.
 local walks = { start = {}, startOk = {}, goal = {}, goalOk = {}, direct = false, directOk = false }
 local safe = { start = {}, goal = {}, risky = {}, direct = false }
 local ban = { casts = {}, flightsAlt = false }
--- No search reports a landing's walk to the goal: Ground.Route proves it and its measure is kept here.
+-- The goal's search reports anchors only, so `Ground.Route` measures a landing's walk to the goal.
 local tail = { real = {}, land = {}, inside = {}, swim = {}, risk = {}, f = {} }
-local function Route() return { n = 0, place = {}, link = {}, pad = {}, proven = false, saves = false, tail = tail } end
+local function Route() return { n = 0, place = {}, link = {}, pad = {}, proven = false, tail = tail } end
 local routeA, routeB, routeN = Route(), Route(), Route()
 local lineS, lineG, lineD, spot, labels, estimates = {}, {}, 0, {}, {}, {}
 local scratch, cal = { n = 0, x = {}, y = {}, z = {}, far = {} }, { 3, 1, 4, 1, 5, 9, 2, 6 }
 local ground, G, req, pause, emit, fwd, bwd
 local endF, endB, told, shown, best = false, false, false, false, false   -- of the running job
--- a search is made when first needed; apart: no direct grid walk is tried; anchorB: the first anchor the goal's reached
+-- `apart`: no direct grid walk is tried. `anchorB`: the first anchor the goal's search reached.
 local madeF, madeB, apart, anchorB, probed, noDirect = false, false, false, false, false, false
-M.walks, M.ban = walks, ban
+M.walks, M.ban = walks, ban     -- with `Run` for the tests: a search again over what a plan left
 
--- Whether the way to label x has been at label y: a ride back to a place the way walked into is not taken (4.6.1).
+-- A ride back to a place the way has walked into gains nothing and is not taken.
 local function Been(x, y, sid) while x ~= sid and x ~= y do x = from[x] end return x == y end
 local function Shut(O, p, at) local last = O[O.n]; O[at], slot[last], O.n = last, at, O.n - 1; slot[p] = 0 end
--- Lowers a label; one at or past the best arrival known is kept but never queued.
+-- A label at or past `bound`, the best arrival known, is kept but not queued.
 local function Reach(id, a, f, k, bound)
     if a < lab[id] and not (k < 0 and lab[id + 1] < a and Been(f, id + 1, root)) then
         lab[id], from[id], via[id] = a, f, k
@@ -40,12 +42,13 @@ local function Reach(id, a, f, k, bound)
     end
 end
 
--- One time-dependent Dijkstra on the padded clock (4.6.1). With a route: the arrival at the goal, or false
--- when there is no way. Without: every label, then false. nil when the work limit stopped it.
+-- Time-dependent Dijkstra on the padded clock, where risky ground and a change of flights cost
+-- extra (`X` seconds for a change, -1 when none is allowed). Returns the arrival for `route`, false
+-- without a way, nil at the work limit.
 local function Search(G, now, walks, ban, route, pause)
     if G.n > size then heap, size = ns.Heap.New(2 * G.n), G.n end
     local W, S, h = G.W, G.START, heap
-    -- locals for the loops below; hp, hk, hx: the heap's arrays, popped and pushed in place as Heap.Pop and Heap.Push do
+    -- Locals for speed. Pops and pushes are inlined: keep the order, ties included, of Heap.lua.
     local lab, from, via, fly, slot, open, late, huge, hp, hk, hx = lab, from, via, fly, slot, open, late, huge, h.heap, h.key, h.pos
     local first, to, kind, tt, wait, sec = G.first, G.to, G.kind, G.tt, G.wait, G.sec
     local pad, risky, mass, toGoal, X, lnd = G.pad, walks.risky, G.mass, walks.goal, G.change == false and -1 or G.change or 0, G.landed
@@ -85,7 +88,7 @@ local function Search(G, now, walks, ban, route, pause)
     end
     if bound < huge then Reach(goal, bound, sid, 0, huge) end
     for k = first[S], first[S + 1] - 1 do     -- a cast lands as a ride does and, for a flight on, as a walk does
-        for id = 2 * to[k] - 1, ban.casts[G.ref[k]] and 0 or 2 * to[k] do Reach(id, now + wait[k] + sec[k], sid, k, huge) end
+        for id = 2 * to[k] - 1, ban.casts[G.ref[k]] and 0 or 2 * to[k] do Reach(id, now - G.early + wait[k] + sec[k], sid, k, huge) end
     end
     local chunk = min(M.POPS, cap - work)
     local left, found, nLate, hLate = chunk, nil, 0, 0
@@ -122,7 +125,8 @@ local function Search(G, now, walks, ban, route, pause)
         while hLate < nLate and lab[2 * late[hLate + 1] - 1] + X <= t do     -- no walk that leaves X after the ride's label is queued
             hLate = hLate + 1; local q = late[hLate]; if slot[q] > 0 then Shut(open[mass[q]], q, slot[q]) end
         end
-        -- The twin label, when it left no later (for a flight, the ride's + x), has already taken every ride from here.
+        -- The other label, if it left no later, has taken every ride from here. For a flight the
+        -- ride's label counts as `x` later.
         local rides, fx = lt > t or odd == 1 and lt == t, odd * x
         local flies = odd == 1 and x >= 0 and lab[twin] >= t + x or odd == 0 and (x < 0 or lab[twin] + x > t)
         if rides or flies then
@@ -152,7 +156,7 @@ local function Search(G, now, walks, ban, route, pause)
                 Reach(2 * alt.to[k] - 1, t + odd * x + alt.wait[k] + alt.sec[k], id, -k, bound)
             end
         end
-        -- Among walks picked for crossing no risk ground the best is not known: there a walk follows a walk.
+        -- The safer search's walks are not the best ones, so there a walk may follow a walk.
         if risky then odd = 1 end
         if odd == 1 and O then
             local base = (p - 1) * W
@@ -162,7 +166,8 @@ local function Search(G, now, walks, ban, route, pause)
                 if w and not (risky and risky[base + q]) then
                     local a = t + w
                     q = q + q
-                    -- A walk that lands no earlier than a ride did is noted, not queued, unless a flight leaves and it lands within X of the ride (ever, for -1).
+                    -- A walk landing no sooner than a ride is noted, not queued, unless flights
+                    -- leave here and it lands within `X` of the ride (-1: ever): it may board them.
                     if a < lab[q] then
                         lab[q] = a
                         if (a < lab[q - 1] or fly[q / 2] and (X < 0 or a < lab[q - 1] + X)) and a < bound then
@@ -199,7 +204,7 @@ local function Search(G, now, walks, ban, route, pause)
     while x ~= sid and n <= 2 * size do n, x = n + 1, from[x] end
     if x ~= sid then return nil end
     local place, link, rpad = route.place, route.link, route.pad
-    route.n, route.proven, route.saves, x = n, false, false, goal
+    route.n, route.proven, x = n, false, goal
     for i = n, 1, -1 do
         place[i], link[i], rpad[i] = (x + x % 2) / 2, via[x], lab[x]
         x = from[x]
@@ -211,13 +216,8 @@ function M.Run(G, now, walks, ban, route)
     Arrive, work, cap = ns.Net.Arrive, 0, M.CAP
     return Search(G, now, walks, ban, route) or false
 end
-function M.Labels(G, now, walks, ban, out)
-    Arrive, work, cap = ns.Net.Arrive, 0, M.CAP
-    Search(G, now, walks, ban)
-    for p = 1, G.W do out[p] = min(lab[2 * p - 1], lab[2 * p]) end
-end
 local function Line(ax, ay, bx, by, v) return sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) / v end
--- Offers the walks of the two temporary places at their straight-line bounds (4.6.2 steps 1 and 2).
+-- Prices the walks at their straight lines, the least they can take.
 local function Offer(request, G)
     local cost, st, gl = request.cost, request.start, request.goal
     local v = max(cost.vLand, cost.vSwim)
@@ -244,7 +244,7 @@ local function Offer(request, G)
         walks.direct, walks.directOk = 0, true
     end
 end
--- A walk not reached costs the larger of its straight line and the frontier; none once its search has ended.
+-- An unmeasured walk: the larger of its line and its search's frontier, or none once that ended.
 local function Reprice()
     local ws, wsOk, wg, wgOk, cut = walks.start, walks.startOk, walks.goal, walks.goalOk, walks.directOk and req.cost.remount or 0
     local f = not madeF and 0 or fwd ~= nil and not endF and ground.Frontier(fwd)
@@ -253,12 +253,12 @@ local function Reprice()
     for p = 1, G.A do
         if ws[p] and not wsOk[p] then ws[p] = f and max(lineS[p], f) end
         if wg[p] and not wgOk[p] then wg[p] = b and max(lineG[p], b) end
-        -- From a stop the start's search reached, the goal is no nearer than what the direct walk has left, less its remount.
+        -- Walking on from a stop is walking to the goal, so it takes at least what the direct walk
+        -- has left, less a remount: the walk on may not swim.
         if lineD and wsOk[p] and wg[p] and not wgOk[p] then wg[p] = walks.direct and max(wg[p], walks.direct - ws[p] - cut) end
     end
 end
 
--- Advances one search by a grain and prices what it reached: false at the work limit, else true, more left.
 local function Step(s, ws, ok)
     local units = min(M.GRAIN, cap - work)
     if units <= 0 then return false end
@@ -275,8 +275,7 @@ local function Step(s, ws, ok)
         end
     end
     s.hits = 0
-    -- the goal's, exhausted with no anchor reached nor a node a join from the start reaches: where no direct grid
-    -- walk is tried, nothing joins the two
+    -- No anchor and nothing beside the start was reached: with `apart`, no walk joins the two.
     local st = req.start
     if not more and s == fwd then endF = true elseif not more then
         endB, noDirect = true, apart and not anchorB and st.n > 0 and st.landmass == req.goal.landmass
@@ -285,11 +284,11 @@ local function Step(s, ws, ok)
     pause()
     return true, more
 end
--- one walk from every piece of the landing's spot to every piece of the goal: the least over them (guarantee 4)
+-- The least walk from landing `p` to the goal, over every piece that either may stand on.
 local function Tail(p)
     local gl, m, x, y, least = req.goal, G.mass[p], G.x[p], G.y[p], false
     local before, t = ground.settled, tail
-    spot.n = ground.Locate(m, x, y, nil, nil, nil, nil, nil, pause)
+    spot.n = ground.Locate(m, x, y, nil, nil, nil, nil, pause)
     for i = 1, spot.n do spot[i] = ground.found[i] end
     if spot.n > 0 and gl.n > 0 then
         least, t.real[p], t.land[p], t.inside[p], t.swim[p], t.risk[p], t.f[p] =
@@ -306,7 +305,7 @@ local function Open(route)
     return route.link[1] == 0 and not walks.startOk[place[1]], route.link[n] == 0 and not walks.goalOk[place[n - 1]]
 end
 local function Grew(s, was) local f = ground.Frontier(s) return f >= was * M.RERUN and f >= was + 5 end
--- 4.6.2 step 4: where no direct grid walk is tried the goal's search runs a little first: an island's ends at once.
+-- On an island without a stop the goal's search ends at once, which spares the start's long one.
 local function Probe()
     local st, gl = req.start, req.goal
     if probed or gl.n == 0 or not ground.Has(gl.landmass) then probed = true return false end
@@ -317,15 +316,15 @@ local function Probe()
     end
     return apart
 end
--- 4.6.2 steps 3 to 5: runs and searches until the winner is made of reached walks. Returns its padded
--- arrival, false when there is no way, nil at the work limit.
+-- Searches and measures in turn until the winner holds measured walks only. False without a way,
+-- nil at the work limit. `quiet`: no trip is shown meanwhile.
 local function Prove(route, quiet)
     while true do
         Reprice()
         local arr = Search(G, req.now, walks, ban, route, pause)
         pause()
         if not arr then return arr end
-        if not told then emit("estimate", arr - req.now) end
+        if not told then emit("estimate", arr - req.now + G.early) end
         best, told = arr, true
         local needF, needB = Open(route)
         if not (needF or needB) then
@@ -333,9 +332,8 @@ local function Prove(route, quiet)
             return arr
         end
         if not Probe() then
-            -- Nothing is shown that a cast could replace (the offered Hearthstone is never planned), nor a last walk
-            -- that is still a bound from a stop no shipped walk joins to an anchor the goal's search has reached:
-            -- that stop may stand on other ground.
+            -- Shown only when no cast can replace it (an offered Hearthstone is never planned) and
+            -- its last walk exists: a shipped one joins the stop to an anchor of the goal's search.
             local q, k = route.place[route.n - 1], G.first[G.START]
             local far = needB and not (q <= G.A and anchorB and ground.Pair(G.mass[q], q, anchorB, req.cost))
             if not (quiet or shown or needF or far) and route.link[1] == 0
@@ -361,7 +359,7 @@ local function Prove(route, quiet)
     end
 end
 
--- The unread what-if (4.6.2 step 8): the plan as if every faction-legal flight point were learned.
+-- What reading the flight points could save: plans as if all of the faction's were learned.
 local function Unread(arr, route)
     local st, gl, unread, alt, saves, stop, walk, least = req.start, req.goal, req.know.unread, G.alt, 0, 0, 0, huge
     if alt then
@@ -376,7 +374,7 @@ local function Unread(arr, route)
         if G.mass[p] == st.landmass and (alt.first[p + 1] or 0) > (alt.first[p] or 0) then
             local padded, real, land, _, swim = ground.Reached(fwd, p)
             local r = padded and ns.Trip.Remount(req.cost, swim, land)
-            if padded and padded + r < least then stop, walk, least = p, real + r, padded + r end
+            if padded and padded + r < least then stop, walk, least = p, G.early + real + r, padded + r end
         end
     end
     if unread[st.landmass] then emit("unread", { landmass = st.landmass, saves = saves, stop = stop, walk = walk }) end
@@ -385,9 +383,9 @@ local function Unread(arr, route)
     end
 end
 local function Risk(s, p) return s and select(6, ground.Reached(s, p)) or 0 end
--- The safer what-if: the best plan over the walks known now that cross no risk ground.
+-- How much later the best plan without risky ground arrives, over the walks known so far.
 local function Safer(route)
-    local W, A, S, cost = G.W, G.A, G.START, req.cost
+    local W, A, cost = G.W, G.A, req.cost
     for p = 1, W do
         safe.start[p] = walks.startOk[p] and Risk(fwd, p) == 0 and walks.start[p]
         safe.goal[p] = walks.goalOk[p] and (p > A and tail.risk[p] or Risk(p <= A and bwd, p)) == 0 and walks.goal[p]
@@ -412,10 +410,9 @@ local function Safer(route)
         end
     end
     local arr = Search(G, req.now, safe, ban, route, pause)
-    -- both on the real clock from req's moment (trip.arrive has a cast first made in the water): no change is charged
     if arr then emit("safer", ns.Trip.Arrival(req, G, route, fwd, bwd, ground) - ns.Trip.Arrival(req, G, routeA, fwd, bwd, ground)) end
 end
-local function Setup(request, pauseFn, emitFn, again)     -- again: the job turns to another request (step 5a)
+local function Setup(request, pauseFn, emitFn, again)     -- again: the job goes on with an end moved to its shore
     local net = request.net or ns.Net
     ground, req, pause, emit = request.ground or ns.Ground, request, pauseFn, emitFn
     Arrive, work, cap = net.Arrive, 0, M.CAP
@@ -425,8 +422,7 @@ local function Setup(request, pauseFn, emitFn, again)     -- again: the job turn
     ban.flightsAlt, endF, endB, told, shown = false, false, false, again and told, again and shown
     madeF, madeB, apart, anchorB, probed, noDirect = false, false, false, false, false, false
 end
--- The search of one end, made the first time it is needed: every region the end may stand on is a source; the
--- start's has the goal as its point when the two share a landmass.
+-- 1 is the start's search, -1 the goal's. Every piece the end may stand on is a source.
 function Make(direction)
     local f, gl = direction == 1, req.goal
     if f and madeF or not f and madeB then return f and fwd or bwd end
@@ -442,13 +438,13 @@ function Make(direction)
     return s
 end
 function M.Plan(request, pauseFn, emitFn)
-    -- 4.6.2 step 1: a start on no ground (a swimmer at sea) has no walk: the plan is made from its shore
+    -- A swimmer at sea stands on no ground: plan from the nearest shore.
     local at = request.start
     request = at.n == 0 and at.anchor == 0 and ns.Trip.Shore(request, request.ground or ns.Ground, pauseFn, true) or request
     Setup(request, pauseFn, emitFn)
     local casts, A, B, N, st, gl, none = request.casts, routeA, routeB, routeN, request.start, request.goal, false
-    -- 4.6.2 step 5a: where no stop's walk leads to the goal's ground, or to the start's, the plan ends, or begins,
-    -- at the nearest ground one reaches; first a start with no walk from its pieces in question takes all (16.7).
+    -- With no way, try every piece the ends may stand on, then move the goal to the nearest ground
+    -- a stop's walk reaches, then the start. `Cut`: the goal is already known to be cut off.
     local arr = not (ground.Cut(gl.landmass, gl.n, gl, pause)
         and not (st.landmass == gl.landmass and select(2, ground.Cut(st.landmass, st.n, st, pause)))) and Prove(A)
     for side = 0, 2 do
@@ -460,8 +456,7 @@ function M.Plan(request, pauseFn, emitFn)
             arr = Prove(A)
         end
     end
-    -- 4.6.2 step 6: a first move that is a link is a cast; it stays only when it saves enough against the proven
-    -- plan with every cast banned. One that does not is banned (its class falls with it) and the next best is proven.
+    -- A cast that saves too little over the best plan without casts is banned, and the next tried.
     if arr and A.link[1] ~= 0 then
         for i = 1, #casts do ban.casts[i] = true end
         none = Prove(N, true) or false   -- cut off by the cap: the proven cast stands, with no saving shown
@@ -476,9 +471,9 @@ function M.Plan(request, pauseFn, emitFn)
     if arr then
         local trip = ns.Trip.FromRoute(request, G, A, fwd, bwd, ground)
         if A.link[1] ~= 0 and none then
-            -- the shown saving is on the real clock (DESIGN "Caution"); the choice above is on the padded one
+            -- The saving shown is on the real clock; the choice above was made on the padded one.
             local real = ns.Trip.Arrival(request, G, N, fwd, bwd, ground) - trip.arrive
-            A.saves, trip.saves = none - arr, real > 0 and real
+            trip.saves = real > 0 and real
         end
         emit("done", trip)
         if request.whatIf then Unread(arr, B) end
@@ -486,9 +481,9 @@ function M.Plan(request, pauseFn, emitFn)
         ban.casts[request.offer or 0] = nil     -- 5.5.10 G14: a followed trip's Hearthstone, offered, never planned
         local with = request.offer and Prove(B, true)
         local real = with and arr - with >= request.hearthMinSave and ns.Trip.Arrival(request, G, B, fwd, bwd, ground)
-        if real and real - request.now < trip.arrive - trip.planned then emit("hearth", real - request.now) end
+        if real and real < trip.arrive then emit("hearth", real - trip.planned) end
     else
-        emit("none", arr == nil and "cap" or st.n == 0 and st.anchor == 0 and "lost" or "noWay")     -- lost: no shore (step 1)
+        emit("none", arr == nil and "cap" or st.n == 0 and st.anchor == 0 and "lost" or "noWay")     -- lost: a swimmer with no shore near
     end
     M.Abandon()
 end

@@ -3,13 +3,13 @@ local ADDON, ns = ...
 local M = {}
 ns.FlightHint = M
 
--- Solid blue lines this many physical pixels wide, so the hint is never taken for the window's own route lines.
+-- Shows which node to click on an open flight window, and a flight's time on the node's tooltip.
+-- The lines are wide and solid blue, so that they are not taken for the window's own routes.
 M.PIXELS = 4
 -- UI units of the window; on the canvas, counter-scaled by its zoom.
 M.RING_SIZE = 36
 -- A node the client lists without its id is matched to a stop by position, within this many yards.
 M.MATCH = 30
--- The canvas flight map's node pins, whose tooltips gain a flight's time as the classic window's do.
 M.PIN_TEMPLATE = "FlightMap_FlightPointPinTemplate"
 
 M.ATLAS = { ring = "worldquest-tracker-ring" }
@@ -21,17 +21,16 @@ local nodes = {}
 -- The open window as last read: each slot's stop, whether its node is reachable, and the stop the player is at.
 local stopOf, reach, here = {}, {}, false
 local route, chain, MASTER = {}, {}, { [1] = true }
--- A canvas pin made before the mixin was hooked holds its OnMouseEnter as it was (oldEnter), as does its OnEnter.
+-- A pin made before the mixin was hooked still holds this function, so `Sweep` hooks it by itself.
 local oldEnter = false
--- Per window: its frame, lines, the count in use, and the ring. classic draws over TaxiRouteMap, canvas over
--- the canvas flight map.
+-- The client has two flight windows: the classic `TaxiFrame`, and `FlightMapFrame` with its canvas.
 local classic = { lines = {}, used = 0 }
 local canvas = { lines = {}, used = 0 }
 local provider
 
 -- UI units of the window's frame that make PIXELS physical pixels.
 local function Thickness(w)
-    local ph = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize())
+    local ph = select(2, GetPhysicalScreenSize())
     return M.PIXELS * 768 / ((ph and ph > 0 and ph or 768) * (w.frame:GetEffectiveScale() or 1))
 end
 
@@ -104,7 +103,6 @@ end
 local function Plain(v) return not issecretvalue(v) and v ~= nil end
 local function Times() local o = ns.Driver.Snapshot().options return o.flightTimes == true and o.planner == true end
 
--- The open window, read once a draw when the hint or the times need it: its nodes, and each slot's stop.
 local function Read(needed)
     local Net, n = ns.Net, needed and ns.Env.ReadTaxi(nodes) or 0
     here = false
@@ -122,7 +120,6 @@ local function Read(needed)
     return n
 end
 
--- The leg when the window read has n nodes and the player stands at the leg's first flight master, else nil.
 local function Ready(leg, n)
     if not leg or n == 0 then
         return nil
@@ -196,7 +193,7 @@ local function CanvasPoint(n, stop, map, w, h)
     return mx * w, -my * h
 end
 
--- The ring (and, after a zoom, the lines) for the canvas's scale now: RING_SIZE units, PIXELS physical pixels.
+-- Keeps the ring, and after a zoom the lines, the same size on screen.
 local function Zoomed(zoom)
     if not canvas.frame then return end
     if zoom then
@@ -254,8 +251,8 @@ local function DrawCanvas()
     Zoomed(false)
 end
 
--- The seconds the planner gives the flight from the master the player stands at to this slot's node along the
--- hops the window shows, the boarding counted once; nil where any part of it is unknown or hidden (6.6).
+-- The planner's seconds along the hops the window shows, and whether its speed is an estimate. Nil
+-- when any part is unknown or hidden: never a guess.
 function M.Seconds(slot)
     local to = here and Plain(slot) and reach[slot] and stopOf[slot]
     if not to or to == here then return nil end
@@ -272,8 +269,8 @@ function M.Seconds(slot)
     return sec and know.boardFlight + sec or nil, sec and know.flightEst
 end
 
--- One line on the tooltip the client has just built for a node, shown again so that it fits: only while that tooltip
--- is shown and is the node's, so another addon's hook that took or hid it before this one gets none; hidden, none.
+-- The tooltip is shown again so that it fits the new line. Another addon's hook may have taken or
+-- hidden it first.
 local function Tip(slot, owner)
     local own, shown = GameTooltip:GetOwner(), GameTooltip:IsShown()
     if not (Plain(own) and Plain(shown)) or own ~= owner or not shown then return end
@@ -300,7 +297,7 @@ end
 local function Sweep()
     if not oldEnter then return end
     for pin in FlightMapFrame:EnumeratePinsByTemplate(M.PIN_TEMPLATE) do
-        -- its own function for the map's gamepad navigation, which calls it, and its OnEnter for the mouse
+        -- Gamepad navigation calls `OnMouseEnter`; the mouse runs `OnEnter`, the old function.
         if pin.OnMouseEnter == oldEnter then
             hooksecurefunc(pin, "OnMouseEnter", PinEnter)
             pin:HookScript("OnEnter", PinEnter)
@@ -316,9 +313,9 @@ local function AddCanvas()
     end
     -- Called after every provider's refresh: the pins of this showing exist.
     function provider:OnShow() Sweep() end
-    -- The window sets its map only in OnShow, whose refresh that follows draws.
+    -- The window sets its map only in `OnShow`, and the refresh after it draws.
     function provider:OnMapChanged() end
-    -- The window draws before its own zoom (auto-zoom or reset) and zooms on a click.
+    -- The window zooms after it has drawn, and again on a click.
     function provider:OnCanvasScaleChanged()
         Zoomed(true)
     end
@@ -341,7 +338,8 @@ local function Hook()
     if type(TaxiNodeOnButtonEnter) == "function" then
         hooksecurefunc("TaxiNodeOnButtonEnter", ClassicEnter)
     else
-        -- The mixin template binds OnEnter when each button is made. Later shows reuse the buttons.
+        -- Without that function the buttons take `OnEnter` from a mixin when they are made, so each
+        -- is hooked once, when first seen.
         local seen = {}
         function classic.Sweep()
             for slot in pairs(stopOf) do

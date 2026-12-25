@@ -1,7 +1,6 @@
 local ADDON, ns = ...
 
--- The spread over the long-range graph (FORMAT.md, "Component blocks") from sources standing on pieces, and the
--- waypoints of a walk it reached. A search object keeps two numbers a node: g and st (below).
+-- The long-range search: Dijkstra over the anchors and the entrances between clusters.
 local Sp = {}
 ns.GroundSpread = Sp
 
@@ -11,12 +10,12 @@ local NONE16, nodeRec = C.NONE16, C.nodeRec
 Sp.NEAR, Sp.NEAR_ANCHORS, Sp.LEVEL_MARGIN, Sp.PAIRS = 2, 2, 6, 6
 local S16, S32, SQ2, NODE_REC, COMP_REC = 65536, 65536 * 65536, sqrt(2) - 1, 11, 9
 
--- a join list; src[j]: the source whose direct walk gave the entry (0: a join; -1: the point's walk from a near
--- anchor); of[j]: the source, or the piece of the point, whose join or walk it is
+-- `src[j]` is 0 for a join, k for source k's direct walk, -1 for a walk between the point and an
+-- anchor near it. `of[j]` is the source, or the piece of the point, that it belongs to.
 local function List() return { node = {}, cost = {}, land = {}, inside = {}, swim = {}, src = {}, of = {}, n = 0 } end
 local jl = List()
 
--- A search object. Arrays grow to the largest landmass it has searched and stay.
+-- `g`: a node's time; `st`: its packed state (`stOf`); `sj`: the sources' joins; `tj`: the point's.
 function Sp.New()
     return { g = {}, st = {}, heap = {}, size = -1, stamp = 0, heapSize = 0, sj = List(), tj = List(),
         hk = {}, hs = {}, ht = {}, hb = {}, hm = {}, hNow = 0, srcP = {}, srcX = {}, srcY = {}, ptR = {}, hit = {}, hits = 0,
@@ -25,7 +24,6 @@ function Sp.New()
         dc = { n = -1, P = {}, A1 = {}, A2 = {}, B1 = {}, B2 = {} } }
 end
 
--- Fills a search object's arrays up to the size of landmass L, a pause every 512 slots.
 local function grow(s, L, pause)
     local n = L.N + 2
     for i = s.size + 1, n do
@@ -36,7 +34,8 @@ local function grow(s, L, pause)
 end
 Sp.grow = grow
 
--- The object's own small hash of the nodes its joins reached: per node its index in sj and in tj (0: none).
+-- A node's entry in `sj` (`hs`) and in `tj` (`ht`), 0 for none. `hb` has a bit for each source
+-- whose join reached it and, from bit 24, for each piece of the point (set in GroundTrail).
 local HN = 512
 local function hFind(s, nd)
     local h = nd % HN
@@ -51,7 +50,7 @@ local function hSet(s, nd, field, j)
     local h = hFind(s, nd)
     if h < 0 then
         h = -1 - h
-        -- the node sides the joins of one search's two ends reach: about 200 at the shipped data's heaviest corners
+        -- The shipped data needs about 200 at most.
         assert(s.sj.n + s.tj.n < HN / 2, "Ferryman: walking.joins")
         s.hk[h], s.hm[h], s.hs[h], s.ht[h], s.hb[h] = nd, s.hNow, 0, 0, 0
     end
@@ -109,7 +108,7 @@ function Sp.AddSource(s, piece, x, y)
     s.srcP[s.nsrc], s.srcX[s.nsrc], s.srcY[s.nsrc] = piece, x, y
     Gr.joins(s.L, piece, x, y, jl)
     addJoins(s, jl, s.sj, "hs", s.nsrc)
-    -- which sources' joins reached a node: a near anchor is walked to from every source whose join did not
+    -- `nearAnchors` walks to an anchor from every source whose join did not reach it.
     local bit = 2 ^ (s.nsrc - 1)
     for k = 1, jl.n do
         local h = hFind(s, jl.node[k])
@@ -213,7 +212,7 @@ local function planar(x1, y1, x2, y2)
     return sqrt(dx * dx + dy * dy)
 end
 
--- anchor a's node: x, y, the piece it stands on (looked up once: the node's cluster is decoded then)
+-- The piece is looked up only when asked for, because that decodes the cluster.
 local function anchorPos(L, a, withPiece)
     local nd = L.anchorNode[a]
     if not nd then return nil end
@@ -228,9 +227,9 @@ local function anchorPos(L, a, withPiece)
 end
 Sp.anchorPos = anchorPos
 
--- Anchors near a point source that its join did not reach, the nearest first: a direct grid walk to each. A walk
--- is at least its line at the lowest factor and the fastest pace, so one to a node no join reached waits until the
--- frontier reaches that least (Sp.Advance; in order of it, one anchor's walks in their sources' order).
+-- Each source also walks straight to the nearest anchors its join missed. Such a walk can wait
+-- (`nearA`, `nearK`, `nearLb`) until the frontier reaches the least time it may take. A `k` below 0
+-- is piece -k of the point.
 local nearList, nearDist, touched = {}, {}, {}
 local function relaxJoin(s, j)
     local sj = s.sj; relax(s, sj.node[j], (weighSplit(s.cost, sj.land[j], sj.inside[j], sj.swim[j])), -1)
@@ -284,7 +283,7 @@ local function nearAnchors(s)
         end
     end
 end
--- the waiting walks whose least time is at most `upTo`, each node then relaxed with the least of its walks
+-- Makes the waiting walks that could arrive by `upTo`.
 local function nearDue(s, upTo)
     local n = 0
     while s.nearAt <= s.nearN and s.nearLb[s.nearAt] <= upTo do
@@ -306,8 +305,8 @@ local function start(s)
             addJoins(s, jl, s.tj, "ht", i)
             ns.GroundTrail.Near(s, i, jl)     -- the point's near anchors: walked once the spread has settled them
         end
-        -- the least direct walk by time over every source and piece of the point; with sights (format 5) each one is
-        -- measured, and weighed, as it is drawn, its points in s.dq, kept in s.dp when it is the least so far
+        -- The quickest direct walk over every source and piece of the point. Each is priced as it
+        -- will be drawn, because the search's own measure often picks another.
         local best, near, cell = nil, Sp.NEAR * L.CL * L.cell, L.cell
         for k = 1, s.nsrc do
             local p1 = s.srcP[k]
@@ -316,7 +315,7 @@ local function start(s)
                 for i = 1, s.npt do
                     local c, l, ins, sw = dw[4 * i - 3], dw[4 * i - 2], dw[4 * i - 1], dw[4 * i]
                     local dq, u1, v1, d, dl, di, ds = s.dq, (L.x0 - s.srcX[k]) / cell, (L.y0 - s.srcY[k]) / cell
-                    if c and L.d.format == 5 then
+                    if c then
                         dq.n, d, dl, di, ds = Gr.leg(L, dq.x, dq.y, Gr.addPoint(L, dq.x, dq.y, 0, u1, v1), p1, u1, v1, s.ptR[i],
                             (L.x0 - s.ptX) / cell, (L.y0 - s.ptY) / cell)
                         if d then l, ins, sw = dl, di, ds end
@@ -331,13 +330,12 @@ local function start(s)
         end
         if best then relax(s, s.T, best, -2) end; if C.pause and not C.left then C.work = 0; C.pause() end
     end
-    -- near anchors with or without a point, a stretch of their own (the reference reader runs them after the point's too)
     nearAnchors(s)
     for k = 1, sj.n do relaxJoin(s, k) end
 end
 
--- the land, inside and swum yards of a pair of cost cst in a mixed component (flags fl): its share nibble at
--- index idx of the nibbles starting at byte offset off (1-based) of matrix string s
+-- `idx` counts the pairs' share nibbles from byte `off` of `s`. Bits 3 and 4 of `fl` say which
+-- kinds the component mixes.
 local function shareSplit(s, off, idx, fl, cst, SF)
     local h = idx % 2
     local b = byte(s, off + (idx - h) / 2)
@@ -352,8 +350,8 @@ local function shareSplit(s, off, idx, fl, cst, SF)
 end
 Sp.shareSplit = shareSplit
 
--- Settles places until units of work are spent (a place is one, and every PAIRS pairs its expansion reads one
--- more, so a call stays inside a stretch): false when the spread is exhausted. Reached targets go to s.hit.
+-- A node is one unit, and so are every `PAIRS` pairs read. Returns false when nothing is left. The
+-- anchors reached, and 0 for the point, are added to `s.hit`.
 function Sp.Advance(s, units)
     if not s.started then
         start(s)

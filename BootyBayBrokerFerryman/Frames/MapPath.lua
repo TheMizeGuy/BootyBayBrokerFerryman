@@ -7,19 +7,17 @@ M.DOCK_REACH = 500
 
 local ceil, sqrt, abs = math.ceil, math.sqrt, math.abs
 
--- The trip as polylines in canvas units, in flat arrays reused by every build: point i at x[i], y[i]; polyline
--- p from point first[p] to point last[p], of the leg kind kind[p]; n polylines, then the side trail's, of kind
--- "side", up to polyline m.
+-- The trip as lines in canvas units, in flat arrays every build reuses: line p runs from point
+-- `first[p]` to `last[p]`. Lines 1 to `n` are the trip's, up to `m` the side trail's.
 local px, py, pStart, pEnd, pKind, nPts, nPoly, tripPts = {}, {}, {}, {}, {}, 0, 0, 0
 M.x, M.y, M.first, M.last, M.kind, M.n, M.m = px, py, pStart, pEnd, pKind, 0, 0
 local shape = { map = {}, first = {}, count = {}, x = {}, y = {} }
 local curMap, rLand, rTop, rLeft, rBottom, rRight, cw, ch = 0, false, 0, 0, 0, 0, 0, 0
 M.stitched = false      -- another addon's stitched map is shown: every point is placed by its call (6.4)
 
--- The client's UiMapAssignment: a map with a rectangle shows that one landmass; the one without (Azeroth) shows
--- each landmass as a rectangle of its own, which three conversions 1,000 yd apart give once (else: point by point).
--- A landmass the map gives no place (asked at a point, past the map's edges or not) is a miss remembered for the map
--- and landmass: no point of it is asked for again.
+-- Azeroth's map shows each landmass in a rectangle of its own, which three conversions 1,000 yards
+-- apart give once. When they disagree this is false, and the client converts every point. `missed`
+-- holds the landmasses a map does not show.
 local fits, missed = {}, {}
 local function Fit(landmass, x, y)
     local per = fits[curMap] or {}
@@ -43,8 +41,7 @@ local function Fit(landmass, x, y)
     return per[landmass]
 end
 
--- Whether the shown map places the points of landmass by arithmetic: by its rectangle, or by the one Fit gives from
--- the point (x, y). A miss is remembered for the map and landmass, so asking again calls nothing.
+-- Whether the shown map places this landmass's points without a client call for each.
 function M.Arith(landmass, x, y)
     if M.stitched then return true end
     if rLand then return rLand == landmass end
@@ -185,8 +182,8 @@ local function Segments(stride)
     return total
 end
 
--- The smallest stride that thins every polyline alike, each keeping its last point, to at most max segments in
--- all; with max polylines or more no stride can, and the caller stops at max.
+-- The smallest stride that thins every line alike to `max` segments in all. With `max` lines or
+-- more none does, and the caller stops at `max`.
 function M.Stride(max)
     local stride, total = 1, Segments(1)
     if total > max then
@@ -196,8 +193,7 @@ function M.Stride(max)
     return stride
 end
 
--- The side trail's way (3.10's side, or false for none) after the trip's polylines, on the map of the last build;
--- Stride thins the trip's alone.
+-- The side trail's lines, after the trip's of the last build.
 function M.Side(side)
     nPts, nPoly = tripPts, M.n
     local trail = side and side.walk.trail
@@ -209,8 +205,6 @@ function M.Side(side)
     M.m, nPoly = nPoly, M.n
 end
 
--- The polylines of legs trip.at to trip.n (none for a trip of false) on map uiMap, whose canvas is w by h units,
--- then the side trail's.
 function M.Build(trip, uiMap, w, h, side)
     curMap, cw, ch, M.stitched = uiMap, w, h, ns.Others.Stitched()
     local lm, top, left, bottom, right = ns.Env.MapRect(uiMap)

@@ -1,8 +1,7 @@
 local ADDON, ns = ...
 
--- The places learned in play (INTERFACES 5.8): service windows, talk options, a guard's answer and titled NPCs looked
--- at teach who stands there, what they serve, their title and the spot, for the whole account. One string per place
--- (section 7), validated at login, at most MAX of them; the finder reads them when its box opens.
+-- Places learned in play: service windows, talk options, a guard's answers and titled NPCs teach
+-- who stands where and what they offer, for the whole account. Each place is saved as one string.
 local M = {}
 ns.Seen = M
 
@@ -13,28 +12,30 @@ M.stamp = 0     -- moves at every change of the store: Lookup's answers are made
 local find, sub, match, gmatch, gsub, format = string.find, string.sub, string.match, string.gmatch, string.gsub, string.format
 local floor, huge = math.floor, math.huge
 local Env = ns.Env
--- The window types taught, as the kind each teaches (L2): 67 and 68 are the bank's; 62 is not the chair's.
+-- From `Enum.PlayerInteractionType` to the kind it teaches. 67 and 68 are bank windows. 62 is left
+-- out, because as a window type it is not the barber's chair.
 local TAUGHT = { [5] = 5, [7] = 7, [8] = 8, [10] = 10, [17] = 17, [20] = 20, [21] = 21, [22] = 22, [23] = 23,
     [24] = 24, [67] = 8, [68] = 8 }
--- L3: the kinds learned from a game object or with no unit at all, by kind and spot
+-- Kinds that need no NPC and are kept by their spot: a guild vault, a mailbox, a barber's chair.
 local SPOT = { [10] = true, [17] = true, [62] = true }
 local FIELDS = "%s;%d;%d;%d;%d;%d;%d;%d;%d;%d;%d;%s;%s"
--- f: the fields of the record last read: kinds, class, faction, map, x, y, uiMap, q, n, t, build, title, name
+-- `f`: the fields of the record read last: kinds, class, faction, landmass, x, y, uiMap, q (2 a
+-- window, 1 a guard's answer, 0 a sighting), times seen, last seen, build, title, name.
 local f, keys, classWord, named = {}, {}, false, false
 local lastKind, lastT = false, -huge
--- L6: the texts of the open talk window's options, by orderIndex and 1e6 + gossipOptionID, and whose they are; the
--- text chosen, the one chosen before it of the same creature from a list that does not offer it again, and the
--- point the client showed and the player's map at the choice
+-- `said`: the options of the open talk window, by `orderIndex` and by 1e6 + `gossipOptionID`.
+-- `asked` and `before`: the last two chosen. `pMap` to `pY`: the point shown when `asked` was
+-- chosen, so that only a new one counts as its answer.
 local said, talker, asked, before, asker, askedT = {}, false, false, false, false, -huge
 local pMap, pName, pX, pY, aMap = false, false, false, false, false
--- L7: the creatures looked at this session that teach nothing (no title and no service named, or not friendly)
+-- Creatures looked at this session that teach nothing, so that a second look costs nothing.
 local passed, nPassed = {}, 0
 
 local function Hidden(v) return issecretvalue(v) or v == nil end
 local function Text(v) if not Hidden(v) and type(v) == "string" and v ~= "" then return (gsub(v, ";", ",")) end end
 local function Int(v, lo, hi) return type(v) == "number" and not issecretvalue(v) and v % 1 == 0 and v >= lo and v <= hi end
 
--- A stored string into f; false unless it has thirteen fields, the second to the eleventh numbers.
+-- Reads a saved string into `f`, which the next call overwrites.
 local function Read(s)
     if type(s) ~= "string" then return false end
     local n, at = 0, 1
@@ -52,7 +53,7 @@ local function Read(s)
     end
     return true
 end
--- A record the next login's check (Valid) would drop is never written: what is learned is kept.
+-- `Load` drops whatever `Valid` refuses, so a bad record must never replace a good one.
 local Valid, vClasses, vMaps = nil, {}, {}
 local function Write(store, key)
     local s = format(FIELDS, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12], f[13])
@@ -61,9 +62,9 @@ end
 
 local LEARNABLE = { [5] = true, [6] = true, [7] = true, [8] = true, [10] = true, [17] = true, [20] = true, [21] = true,
     [22] = true, [23] = true, [24] = true, [62] = true, [0] = true, [82] = true }
--- Seen.Load's rules (7.2): a key of a creature's spot, of a cell or of a guard's point; kinds each a learnable
--- service (or a guard's flight master), 0 (a titled NPC) or 82 (a named place), a repair mark on a merchant and a
--- profession mark on a trainer only; a class the client knows; a landmass with walking data; a map the client knows.
+-- Keys: a creature's ID plus 1e7 for each further spot, "k:" and a cell for a place without an ID,
+-- "g:" for a guard's answer. Kinds: 0 is a titled NPC and 82 a named place, "r" marks a merchant
+-- who repairs and "p" a profession trainer.
 local function Known(cache, fn, v)
     local ok = cache[v]
     if ok == nil then ok = fn(v) ~= nil; cache[v] = ok end
@@ -84,7 +85,7 @@ function Valid(key, s, classes, maps)
         and Int(f[11], 0, 1e9)
 end
 
--- When full, the oldest sighting goes first, then the oldest guard's point, then the oldest window.
+-- A full store loses its oldest sighting first, then guards' answers, then windows.
 local QT = "^[^;]*;[^;]*;[^;]*;[^;]*;[^;]*;[^;]*;[^;]*;(%d);[^;]*;(%d+);"
 local function Evict(store)
     local low, old, key = huge, huge, nil
@@ -110,8 +111,8 @@ function M.Load()
     M.stamp = M.stamp + 1
 end
 
--- L8: line 2 of the unit's tooltip is its title when line 3 is the level's line and line 2 is not. This client types
--- no line as the level's, so that line is also known by the lead of the client's own level text; with none, no title.
+-- Line 2 of an NPC's tooltip is its title only when line 3 is its level; else line 2 is the level.
+-- This client does not type that line, so its text is compared with `TOOLTIP_UNIT_LEVEL` too.
 local function Level(line, T, lead)
     local text = line and line.leftText
     if not line or Hidden(line.type) or Hidden(text) then return false end
@@ -125,12 +126,13 @@ local function Title(unit)
     if not Level(two, T, lead) and Level(lines[3], T, lead) then return Text(two.leftText) end
 end
 
+-- The class whose name begins a word of the title: other languages go on from it ("Paladinlehrer", "Maître des paladins").
 local function Class(title)
     if not classWord then
         classWord = {}
         for id = 1, 15 do
             local info = C_CreatureInfo.GetClassInfo(id)
-            if info and Text(info.className) then classWord[id] = " " .. ns.Find.Fold(info.className) .. " " end
+            if info and Text(info.className) then classWord[id] = " " .. ns.Find.Fold(info.className) end
         end
     end
     local folded = title and " " .. ns.Find.Fold(title) .. " "
@@ -139,7 +141,7 @@ local function Class(title)
     end
     return 0
 end
--- L4 at a window: the other services whose client word the title holds, as kinds (".20": an inn at its goods).
+-- Other services named in the title, such as ".20" for an innkeeper met at her goods.
 local function Named(title, k)
     named = named or { 8, MINIMAP_TRACKING_BANKER, 20, MINIMAP_TRACKING_INNKEEPER, 21, MINIMAP_TRACKING_AUCTIONEER,
         22, MINIMAP_TRACKING_STABLEMASTER, 23, MINIMAP_TRACKING_BATTLEMASTER }
@@ -151,8 +153,8 @@ local function Named(title, k)
     return out
 end
 
--- The kinds of a record with new ones: a new one in place of the same kind when it carries a mark (a kind seen
--- again without one keeps its mark: a talk window cannot tell), and no "titled NPC" left beside a service.
+-- A kind seen again without its mark keeps the mark, because a talk window cannot tell it. Kind 0,
+-- a titled NPC, goes once a service is known.
 local function Join(old, new)
     local out, has = "", "." .. gsub(new, "%a", "") .. "."
     for part in gmatch(new, "[^.]+") do
@@ -165,8 +167,8 @@ local function Join(old, new)
     return sub(out, 2)
 end
 
--- Section 7.2's merge: a creature's spot nearest within SAME yards of its id's four (else the first free, else the
--- oldest), or the record of key (a cell, a guard's point).
+-- A creature seen within `SAME` yards of one of its known spots updates that record. Else it takes
+-- the first free of its `SPOTS` records, or the oldest. A place without an ID has its own `key`.
 local function Store(kinds, id, key, name, title, m, x, y, uiMap, q, again)
     local store, fresh = ns.Ledger.Seen(), false
     if id then
@@ -197,19 +199,18 @@ local function Store(kinds, id, key, name, title, m, x, y, uiMap, q, again)
     Write(store, key)
 end
 
--- L1: where the player stands, or nil where nothing is learned.
 local function Here()
     local env = Env.Read()
     if env.ok and not (env.instance or env.taxi or ns.Senses.carried) and env.uiMap then return env end
 end
 local function Cell(k, env) return format("k:%d:%d:%d:%d", k, env.landmass, floor(env.x / M.CELL), floor(env.y / M.CELL)) end
--- Two events of one kind within TWICE s are one observation.
+-- One window can send two events, as a trainer's does, which count as one observation.
 local function Again(k, now)
     local again = k == lastKind and now - lastT < M.TWICE
     lastKind, lastT = k, now
     return again
 end
--- L3: the creature of the npc unit, else false; its id (nil when hidden), name and title.
+-- The "npc" unit can also be a game object, such as a mailbox. A hidden ID is nil.
 local function Creature() return not UnitIsGameObject("npc") and UnitExists("npc") and not UnitPlayerControlled("npc") end
 local function Who(unit)
     local id = UnitCreatureID(unit)
@@ -217,7 +218,8 @@ local function Who(unit)
     return id, Text(UnitName(unit)), Title(unit)
 end
 
--- L1 to L4: a window opened (Senses: its type, or with direct its kind).
+-- `kind` is an interaction type, or with `direct` already a kind. A pet trainer's window opens on
+-- the pet, anywhere, so it teaches no place.
 function M.Window(kind, direct)
     local k = not Hidden(kind) and (direct and kind or TAUGHT[kind])
     local env = k and Here()
@@ -230,7 +232,7 @@ function M.Window(kind, direct)
     Store(k .. mark .. Named(title, k), id, not id and Cell(k, env), name, title, env.landmass, env.x, env.y, env.uiMap, 2, again)
 end
 
--- The point the client shows on the player's map or the first of its parents that has one: map, name, x, y.
+-- The point that a guard's answer shows on the map: map, name, x, y.
 local function Point()
     local map = C_Map.GetBestMapForUnit("player")
     for _ = 0, 4 do
@@ -244,9 +246,8 @@ local function Point()
     end
 end
 
--- L6: after a choice, within ASKED s and on the map of the choice, a point unlike the one the client showed then is
--- the answer. Its kind is the one the last text names (the finder's words), else the one before; with none, a named
--- place (82). A class trainer's key carries its class.
+-- The client goes on showing the last answer's point for minutes. So only a point unlike the one at
+-- the choice, on the same map and within `ASKED` seconds, is its answer.
 function M.Guard()
     if not asked or Env.Now() - askedT > M.ASKED then asked = false return end
     local map, name, x, y = Point()
@@ -265,8 +266,8 @@ function M.Guard()
     Store(kinds, nil, format("g:%d:%s:%s", map, key, name), name, text, m, wx, wy, map, 1)
 end
 
--- L5: a talk window's options, their texts kept for a choice (L6); a creature whose options carry a service's icon
--- is learned as those services. Closed, the texts go. Either way the point is read, as it may be an answer.
+-- An option's icon tells the service behind it, so an NPC is learned from its talk window alone.
+-- The point is read when the window closes too, because it may be a guard's answer.
 function M.Talk(closed)
     for k in pairs(said) do said[k] = nil end
     talker = false
@@ -288,7 +289,8 @@ function M.Talk(closed)
     M.Guard()
 end
 
--- L6: an option chosen (Senses' hooks: its orderIndex, else its gossipOptionID).
+-- The hook runs before the server answers, so the point read here is still the old one. `before` is
+-- the question that led to this list of options, such as "Class Trainer".
 function M.Chose(option, byIndex)
     local text = not Hidden(option) and type(option) == "number" and said[byIndex and option or 1e6 + option]
     if not text then return end
@@ -300,8 +302,8 @@ function M.Chose(option, byIndex)
     aMap = C_Map.GetBestMapForUnit("player")
 end
 
--- L7: a friendly creature looked at, once a session: one with a title or a service in its name is a sighting at the
--- player's own spot, any other passed over (PASSED at most). A known one costs its id and five lookups.
+-- A friendly NPC with a title, or a service in its name, is noted at the player's own spot. Any
+-- other is passed over for the session.
 local function Pass(id)
     if nPassed >= M.PASSED then passed, nPassed = {}, 0 end
     passed[id], nPassed = true, nPassed + 1
@@ -322,8 +324,7 @@ function M.Sight(unit)
     Store(k and k .. (prof and "p" or "") or "0", id, nil, name, title, env.landmass, env.x, env.y, env.uiMap, 0)
 end
 
--- Every record to fn(kind, class, mark, faction, m, x, y, uiMap, q, title, name), one call per kind (7.3); fn
--- may pause: the keys are taken first, and a record gone meanwhile is passed over.
+-- `fn` may pause its job, so the keys are taken first and each record is read just before the call.
 function M.Each(fn)
     local store, n = ns.Ledger.Seen(), 0
     for k in pairs(store) do n = n + 1; keys[n] = k end
@@ -342,9 +343,9 @@ function M.Each(fn)
     end
 end
 
--- The records of the shipped list (Data/Trainers.lua: trainers, and the keepers of inns, banks and auction houses) no
--- window of whose creature, learned as that kind, has opened on their landmass, to fn as Each hands a record (q -1, uiMap its zone),
--- its area last; a keeper by its kind, with no title; a trainer's title by fmt with the names given, else the list's own (5.8, decisions 120, 129).
+-- The shipped list's trainers and keepers of inns, banks and auction houses, as `Each` gives
+-- records, with `q` -1. One whose own window has opened on that landmass is left out. `ty`: 0 a
+-- keeper, whose kind is `what`, 1 a class trainer, 2 a profession trainer, 3 another trainer.
 function M.Listed(fn, fmt, classes, skills)
     local R, U, C = ns.Trainers, ns.Bytes.U, ns.Bytes.C
     local s, store = R.entries, ns.Ledger.Seen()
@@ -363,15 +364,13 @@ function M.Listed(fn, fmt, classes, skills)
     end
 end
 
--- The record of key: its kinds whole, faction, landmass, x, y, uiMap, q, title and name (nil when it has none);
--- nothing when there is none (Lookup, 5.6).
+-- Kinds, faction, landmass, x, y, uiMap, q, title and name. The last two are nil when empty.
 function M.Record(key)
     if Read(ns.Ledger.Seen()[key]) then
         return f[1], f[3], f[4], f[5], f[6], f[7], f[8], f[12] ~= "" and f[12] or nil, f[13] ~= "" and f[13] or nil
     end
 end
 
--- The records.
 function M.Count()
     local n = 0
     for _, s in pairs(ns.Ledger.Seen()) do if Read(s) then n = n + 1 end end

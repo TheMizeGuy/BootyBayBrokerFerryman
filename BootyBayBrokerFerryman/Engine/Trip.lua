@@ -14,8 +14,8 @@ local sqrt, min, max, huge = math.sqrt, math.min, math.max, math.huge
 local RIDE, TAG = { "flight", "boat", "tram", "lift", "portal" }, { [3] = "tram", [4] = "lift" }
 
 function M.Remount(cost, swim, land) return swim > 0 and max(0, min(cost.remount or 0, land * (1 / cost.vInside - 1 / cost.vLand))) or 0 end
--- A walk's seconds at cost; f: the scale Ground.Reached put its yards up to their line by, whose time is the walk's
--- own and at least the line's at the faster of land and swim (guarantee 10); then a rider's remount (3.1)
+-- `f` is the scale `Ground.Reached` raised the yards by. The time is that of the yards before, but
+-- at least the straight line's at the faster of land and swim.
 local function Walked(cost, land, inside, swim, risk, f)
     local real, r = ns.Ground.Price(cost, land, inside, swim, risk), M.Remount(cost, swim, land)
     return (f and f > 1 and max(real / f, (land + inside + swim) / max(cost.vLand, cost.vSwim)) or real) + r
@@ -24,7 +24,7 @@ end
 local function Leg(kind, from, to, t)
     return {
         kind = kind, from = from, to = to, depart = t, arrive = t, wait = 0, seconds = 0, est = false, tag = false,
-        ref = 0, item = 0, hops = false, vessel = 0, call = 0, tt = false, u = 0, off = 0,
+        ref = 0, item = 0, hops = false, vessel = 0, call = 0, period = false, tt = false, u = 0, off = 0,
         land = 0, inside = 0, swim = 0, risk = 0, trail = false, i = 1, toName = "", begun = false,
     }
 end
@@ -32,8 +32,8 @@ end
 local function Place(request, G, net, p)
     local at = p == G.START and request.start or p == G.GOAL and request.goal
     if at then
-        -- a spot the plan itself turned to (Shore) is neither the start nor the goal: a place of its own; ends: the
-        -- regions the plan took there (the spot's one, every candidate when it widened), which the trace takes
+        -- A spot `Shore` moved an end to is a place of its own. `ends` holds the pieces the plan
+        -- used there, so that a trail traced later is the walk that was timed.
         local kind = at.tx and "anchor" or p == G.START and "start" or "goal"
         return { kind = kind, anchor = at.anchor, landmass = at.landmass, x = at.x, y = at.y, ends = at }
     end
@@ -41,8 +41,7 @@ local function Place(request, G, net, p)
     return { kind = kind, anchor = p <= G.A and p or 0, landmass = G.mass[p], x = G.x[p], y = G.y[p] }
 end
 
--- Where the ground ends short of an end of the trip (Shore): the swim between the spot and that end (p: G.START or
--- G.GOAL), one straight line, an estimate.
+-- The swim between `Shore`'s spot and the trip's real start or goal: a straight-line estimate.
 local function Swim(request, G, net, p, t)
     local at, spot = p == G.START and request.start or request.goal, Place(request, G, net, p)
     local far = { kind = p == G.START and "start" or "goal", anchor = 0, landmass = at.landmass, x = at.tx, y = at.ty }
@@ -52,7 +51,8 @@ local function Swim(request, G, net, p, t)
     return leg
 end
 
--- The measure of the walk of move i, or nil while it is only a bound. Also the search and target of its trail.
+-- The yards of move `i`'s walk, or nil while it is only a bound; then the search and the target of
+-- its trail, and `f`.
 local function Measure(request, G, route, i, fwd, bwd, ground)
     local p, q = route.place[i - 1], route.place[i]
     local s, id, _
@@ -62,9 +62,7 @@ local function Measure(request, G, route, i, fwd, bwd, ground)
         if p <= G.A then
             return ground.Pair(G.mass[p], p, q, request.cost)
         end
-        local k = route.link[i - 1]
-        local landing = G.kind[k] == 6 and request.casts[G.ref[k]].landing or request.know.portals[-G.ref[k]].to
-        local rows = landing.rows
+        local rows = request.casts[G.ref[route.link[i - 1]]].landing.rows
         return rows[4 * q - 3], rows[4 * q - 2], rows[4 * q - 1], rows[4 * q]
     elseif p > G.A then
         local tail = route.tail
@@ -73,7 +71,8 @@ local function Measure(request, G, route, i, fwd, bwd, ground)
         s, id = bwd, p
     end
     if not s then
-        -- a side with ground whose search is not made yet: a bound; one without: 0 to its anchor
+        -- No search: still a bound when there is ground here, else the end stands at its anchor and
+        -- the walk is 0.
         local at = p == G.START and request.start or request.goal
         if at.n > 0 and ground.Has(at.landmass) then return nil end
         return 0, 0, 0, 0
@@ -83,8 +82,7 @@ local function Measure(request, G, route, i, fwd, bwd, ground)
     return land, inside, swim, risk, s, id, f
 end
 
--- A crossing's tag (3.9): unconfirmed, else untimed, else an estimated departure; guess (Net.Vessel's sixth): its
--- shipped timetable is an estimate, said beside "every N min" and alone on a count.
+-- `guess`: the shipped timetable is itself an estimate.
 function M.VesselTag(likely, tt, guess)
     if likely then return "unconfirmed" end
     return not tt and (guess and "phaseEst" or "phase") or tt.tier == "about" and "estimate" or guess and "timetable" or false
@@ -92,7 +90,7 @@ end
 
 function M.FromRoute(request, G, route, fwd, bwd, ground)
     local net, cost, t = request.net or ns.Net, request.cost, request.now
-    local legs, n, riskSeconds, estimate, last = {}, 0, 0, false, false
+    local legs, n, riskSeconds, last = {}, 0, 0, false
     local st, gl = request.start, request.goal
     if st.swim and route.n > 0 and route.link[1] ~= 0 then     -- a cast first is cast in the water, before the swim
         t, st = t - st.swim / cost.vSwim, setmetatable({ x = st.tx, y = st.ty, tx = false, swim = false }, { __index = st })
@@ -100,7 +98,7 @@ function M.FromRoute(request, G, route, fwd, bwd, ground)
     end
     if st.swim then
         last = Swim(request, G, net, G.START, t - st.swim / cost.vSwim)
-        legs[1], n, estimate = last, 1, true
+        legs[1], n = last, 1
     end
     for i = 1, route.n do
         local p, q, k = route.place[i - 1], route.place[i], route.link[i]
@@ -144,10 +142,11 @@ function M.FromRoute(request, G, route, fwd, bwd, ground)
             elseif kind == 2 then
                 local path, air, _, _, _, guess = net.Vessel(ref)
                 leg.kind, leg.ref, leg.vessel, leg.call = air and "zeppelin" or "boat", path, ref, G.call[k]
+                leg.period = request.know.vessels[ref].period
                 local u = G.u[k]
                 if net.UAt then u = net.UAt(G, k, t) end       -- the uncertainty reached at the pier
                 leg.tt, leg.u, leg.off, leg.est = u and G.tt[k] or false, u or 0, G.off[k], leg.est or not u
-                -- untimed: the doubt is waited at the pier, so a retime finds the arrival the plan made
+                -- Untimed: the doubt is waited at the pier, so `Retime` finds the plan's arrival.
                 if not u then leg.seconds = G.sec[k]; leg.depart = leg.arrive - leg.seconds; leg.wait = leg.depart - t end
                 leg.tag = M.VesselTag(request.know.vessels[ref].runs == "likely", leg.tt, guess)
             elseif kind == 6 then
@@ -162,27 +161,25 @@ function M.FromRoute(request, G, route, fwd, bwd, ground)
         if leg then
             n, last, t = n + 1, leg, leg.arrive
             legs[n] = leg
-            estimate = estimate or leg.est
         end
     end
     if gl.swim then
-        n, estimate = n + 1, true
+        n = n + 1
         legs[n] = Swim(request, G, net, G.GOAL, t)
         t = legs[n].arrive
     end
-    return {
-        id = 0, dest = false, landmass = st.landmass, planned = request.now - (st.swim or 0) / cost.vSwim, arrive = t,
-        proven = route.proven, estimate = estimate, n = n, legs = legs, at = 1, riskSeconds = riskSeconds,
-        saves = route.saves or false, moved = gl.moved or false, swim = gl.swim or false, shore = st.swim or false,
-        off = 0, bendX = 0, bendY = 0, bendLast = false, ahead = 0, foot = 0,
+    return {     -- `proven` tells the tests which of a job's two trips they see; `Plan` sets `saves`
+        id = 0, dest = false, planned = request.now - (st.swim or 0) / cost.vSwim, arrive = t,
+        proven = route.proven, n = n, legs = legs, at = 1, riskSeconds = riskSeconds,
+        saves = false, moved = gl.moved or false, swim = gl.swim or false, shore = st.swim or false,
+        off = 0, bendX = 0, bendY = 0, ahead = 0, foot = 0,
         doubt = st.n > 1 and n > 0 and legs[1].kind == "walk",
     }
 end
 
--- 4.6.2 step 5a: the request a plan with no way turns to, or nil. wide: the start and the goal with every candidate
--- of their looks (start.all, goal.all, 16.7) when either was planned with fewer. Else the goal becomes the nearest spot of ground a
--- stop's walk leads to, the rest swum where that spot is water, over ground or none. start: the same for a start no
--- walk leads from, only across water, and for one on no ground, to any spot: the plan begins there, after the swim.
+-- The request a plan that found no way goes on with, or nil. `wide`: with every piece both ends may
+-- stand on. `start`: from the nearest ground a stop's walk reaches, after a swim there. Else: to
+-- such ground near the goal, with the rest swum when that spot is water.
 function M.Shore(request, ground, pause, start, wide)
     local st, gl, cost = request.start, request.goal, request.cost
     local all = wide and st.n < (st.all or 0) and setmetatable({ n = st.all }, { __index = st })
@@ -197,9 +194,9 @@ function M.Shore(request, ground, pause, start, wide)
     return setmetatable(start and { start = spot, now = request.now + yards / cost.vSwim } or { goal = spot }, { __index = request })
 end
 
--- The arrival FromRoute's replay gives a route, without building its legs.
+-- Must give the arrival `FromRoute` gives.
 function M.Arrival(request, G, route, fwd, bwd, ground)
-    local net, t = request.net or ns.Net, request.now
+    local net, t = request.net or ns.Net, request.now - (route.link[1] ~= 0 and G.early or 0)
     for i = 1, route.n do
         local k = route.link[i]
         if k ~= 0 then
@@ -212,7 +209,7 @@ function M.Arrival(request, G, route, fwd, bwd, ground)
     return t + (request.goal.swim or 0) / request.cost.vSwim
 end
 
--- Group reachable arrivals once per search. A point needs only its own landmass's list.
+-- The places reached, as one linked list a landmass. The estimates are lower bounds, for sorting.
 local firstArrival, nextArrival, arrivalTime = {}, {}, {}
 local function Line(ax, ay, bx, by, v) return sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) / v end
 function M.Estimates(request, G, labels, out, pause)
@@ -245,9 +242,8 @@ function M.Estimates(request, G, labels, out, pause)
     return out
 end
 
--- mode true: the current leg was entered this moment, so a ride's wait begins now, whatever the plan expected
--- (a start that came to nothing included); "begun": its ride began this moment, so it leaves now and its
--- departure is no longer uncertain. Wait, seconds and u stay as planned, for a wait that begins again.
+-- `mode` true: the leg was entered now, so its wait starts now. "begun": its ride left now. `wait`,
+-- `seconds` and `u` stay as planned, for a wait that begins again.
 function M.Retime(trip, now, x, y, cost, mode)
     local legs, at, Clock = trip.legs, trip.at, ns.Clock
     local t = now
@@ -273,7 +269,8 @@ function M.Retime(trip, now, x, y, cost, mode)
             end
             leg.seconds, leg.arrive = real, t + real * share
         elseif leg.tt then
-            -- A dock report can expire or miss between ticks. Only the pier can replace it.
+            -- A missed departure from an outside report (`tt.source`) stays: only the tick at the
+            -- pier replaces it.
             if ahead or not leg.tt.source and now > leg.depart + leg.u + Clock.MISS then
                 leg.depart = Clock.Next(leg.tt, leg.off, t + leg.u)
                 leg.wait, leg.arrive = leg.depart - t, leg.depart + leg.seconds
@@ -299,13 +296,11 @@ local function Away(ax, ay, bx, by, x, y)
     return dx * dx + dy * dy, u, (1 - u) * (1 - u) * len
 end
 
--- The stretch of a trail the player's foot point is on, never one before i; how far along it (0 to 1) that point
--- lies; the squared distances to it and to the nearest stretch at hand. A stretch that begins within PASS yards
--- of way from the foot point takes over as soon as it is nearer: the way goes on there. One further on only when
--- it is PASS / 2 nearer than a stretch the player is still beside (a drop onto the switchback below): a trail that
--- passes beside, over or across itself further on is not skipped. A stretch is left for good once the foot point
--- is within END of its end, and where the way turns back there, within BEND_AHEAD and the player's own distance
--- from the way: the turn is not aimed at from nearer, and a kink of the ground's walk holds no one up.
+-- The stretch the player is on, never one before `i`. The trail may pass beside or across itself,
+-- so a later one takes over only when the way reaches it within `PASS` yards, the player has left
+-- this one, or it is `PASS / 2` nearer. Where the way turns back a stretch is left early, so that
+-- the arrow never aims at the turn from up close. Returns it, how far along it the player is (0 to
+-- 1), and the squared distances to it and to the nearest one.
 local function Segment(px, py, far, n, i, x, y)
     local pass, at, least, u, e = M.PASS * M.PASS, i, Away(px[i], py[i], px[i + 1], py[i + 1], x, y)
     local stay, off, foot = least <= pass and u < 1, least, far[i] + (far[i + 1] - far[i]) * u + M.PASS
@@ -346,13 +341,9 @@ function M.Advance(trip, x, y)
     local away = off > M.PASS * M.PASS     -- beside no stretch at hand: at the end, it was reached by a shortcut
     local changed = i ~= leg.i
     leg.i, d = i, sqrt(d)
-    -- The aim: the point LOOK yards, and the player's own distance from the way, along the way from the foot
-    -- point. A bend sharper than TURN is looked past only from BEND_AHEAD (and that distance) before it, and
-    -- then by as much of the look as the foot point has come into that reach: beside a bend the arrow already
-    -- leans round it, it cuts no corner from afar, and it never aims at a point nearer than BEND_AHEAD along
-    -- the way but the end.
-    -- The points before, at and after k ride in locals, each read once and moved one by one; the constants are read at
-    -- the call; no minimum in the look-ahead, in Segment's loops or in this function costs a call.
+    -- The aim lies `LOOK` yards along the way, and farther by as much as the player is off it. A
+    -- bend sharper than `TURN` is looked past only from `BEND_AHEAD` before it, little by little,
+    -- so that the arrow leans round it and cuts no corner from afar.
     local at, turn, bend = far[i] + (far[i + 1] - far[i]) * u, M.TURN, M.BEND_AHEAD + d
     local look, k = M.LOOK + d, i + 1
     local x0, y0, f0, x1, y1, f1 = px[i], py[i], far[i], px[k], py[k], far[k]
@@ -369,9 +360,9 @@ function M.Advance(trip, x, y)
     local t = len > 0 and (aim - f0) / len or 1
     local bx, by = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
     local last = aim >= far[n] or i == n - 1
-    trip.off, trip.bendX, trip.bendY, trip.bendLast, trip.ahead, trip.foot = sqrt(off), bx, by, last, far[n] - aim, far[n] - at
-    -- The end counts only once nothing of the trail but the end is ahead, no more than its reach of way is left, or
-    -- away from the trail: a trail can pass near its own end.
+    trip.off, trip.bendX, trip.bendY, trip.ahead, trip.foot = sqrt(off), bx, by, far[n] - aim, far[n] - at
+    -- A trail can pass near its own end. Being near it counts only with nothing else ahead, with
+    -- little of the way left, or off the trail (after a shortcut).
     local reach = M.EndReach(trip, trip.at)
     if (last or away or trip.foot <= reach) and (px[n] - x) * (px[n] - x) + (py[n] - y) * (py[n] - y) <= reach * reach then
         return 2
@@ -384,15 +375,6 @@ function M.SetTrail(trip, legIndex, wp)
     leg.trail, leg.i = wp, 1
 end
 
-function M.Uses(trip, kind, ref)
-    for i = trip.at, trip.n do
-        local leg = trip.legs[i]
-        if leg.kind == kind and (ref == 0 or leg.ref == ref) then return true end
-    end
-    return false
-end
-
--- A ride from the leg at hand on: a leg that is neither a walk nor a lift.
 function M.RideAhead(trip)
     for i = trip.at, trip.n do
         local kind = trip.legs[i].kind

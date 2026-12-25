@@ -4,7 +4,7 @@ local ADDON, ns = ...
 local M = {}
 ns.Pointer = M
 
--- Ferryman's own art (tools/art/arrow.py): the turned layers in rungs of 32, 64, 128 and 256 texels.
+-- Made by tools/art/arrow.py. The two layers that turn come in 32, 64, 128 and 256 texels.
 M.FILE = { body = "ArrowBody", gloss = "ArrowGloss", glow = "ArrowGlow64" }
 M.ART = "Interface\\AddOns\\" .. ADDON .. "\\Art\\"
 M.FONT = { main = "GameFontHighlightMedium", sub = "GameFontNormal" }
@@ -19,8 +19,7 @@ M.SIDE = 110     -- beside the box: half a line of about 260 units, as a ride's 
 M.EASE = 0.08    -- seconds: how fast the arrow swings to a new bend (the player's own turning is never eased)
 M.GLOW = 0.45
 M.BLUE = { 0.45, 0.82, 1 }     -- aimed at another addon's point: the side trail's blue (MapTrail.COLOR.side)
--- By how far the arrow turns from straight ahead, every 15 degrees: tint and glow. Gold and lit on course,
--- cooling to a dim steel blue behind, so the cue is in brightness and the glow as well as in hue.
+-- Tint and glow for every 15 degrees off course. Brightness changes too: hue is not the only cue.
 M.HEADING = {
     { 1, 0.80, 0.24, 1 }, { 1, 0.80, 0.24, 1 }, { 0.99, 0.80, 0.30, 0.73 }, { 0.97, 0.80, 0.39, 0.33 },
     { 0.93, 0.81, 0.53, 0.15 }, { 0.87, 0.81, 0.68, 0.08 }, { 0.82, 0.82, 0.84, 0 }, { 0.78, 0.80, 0.86, 0 },
@@ -59,7 +58,7 @@ local function Tone(i)
     glow:SetAlpha(c[4] * M.GLOW)
 end
 
--- The handle covers everything drawn, the arrow and both lines, and no more; fitted on a publish, never a tick.
+-- The handle takes the mouse, so it covers only what is drawn.
 local function Grip()
     local w = max(line1:GetStringWidth(), line2:GetStringWidth())
     if leading then
@@ -81,14 +80,15 @@ function M.Rest()
     end
 end
 
--- The only script that runs per frame, and only while the arrow is shown. elapsed is nil from a publish.
+-- Runs every frame while the arrow is shown. `elapsed` is nil from a publish.
 local function Lead(_, elapsed)
     local trip, leg, a = snap.trip, snap.leg, aside
     local m, x, y = Env.Position()
     local facing = Env.Facing()
     local tx, ty, ahead
     if a then
-        -- Another addon's point: straight at it. Where it cannot point, the readout goes until a publish finds it can.
+        -- Another addon's point. Where the arrow cannot point, the readout is hidden until a
+        -- publish finds that it can.
         if not (x and facing and m == a.landmass) then
             M.Rest()
             return frame:Hide()
@@ -101,7 +101,7 @@ local function Lead(_, elapsed)
         end
         return
     else
-        -- Along the trail to its next bend; a walk not traced yet, straight to its end, as its yards are measured.
+        -- A walk with no trail yet is led straight to its end, as its yards are measured.
         tx, ty, ahead = leg.to.x, leg.to.y, 0
         if leg.trail then
             tx, ty, ahead = trip.bendX, trip.bendY, trip.ahead
@@ -140,7 +140,7 @@ local function Unit()
     return 768 / ((height and height > 0 and height or 768) * frame:GetEffectiveScale())
 end
 
--- The rung nearest the drawn size: never shrunk or stretched by more than the square root of two.
+-- Never scaled by more than the square root of two: the client has no mipmaps for addon textures.
 local function Art(tex, name, px)
     local file = M.ART .. name .. (px < 45.25 and 32 or px < 90.5 and 64 or px < 181 and 128 or 256) .. ".tga"
     if art[tex] ~= file then
@@ -274,25 +274,23 @@ end
 function M.OnChange(snapshot, what)
     snap = snapshot
     local state, options = snapshot.state, snapshot.options
-    -- A tick a subscriber is still owed can carry the arrival the next publish reports.
+    -- A tick still owed here can already carry the arrival that the next publish reports.
     if snapshot.arrived and what ~= "tick" and options.arriveSound then
         Env.Sound(M.SOUND.arrive)
     end
     local trip, leg, broken = snapshot.trip, snapshot.leg, snapshot.broken
-    -- With the planner off nothing of Ferryman's own shows while no trip is set: no landing or dock is told.
+    -- With the planner off and no trip, no landing and no dock is shown.
     local free = options.planner or state ~= "idle"
     local fly = free and snapshot.flyTo      -- a flight's landing (5.5.13) comes before every other mode
-    -- Guided: a walk of a trip that follows RestedXP on the land its arrow points on, which leads there itself;
-    -- Ferryman names a ride ahead in text only (INTERFACES 6.2).
+    -- Guided: RestedXP's own arrow leads, so Ferryman only names a ride ahead in text.
     local guided = state == "walking" and snapshot.guideArrow and (snapshot.dest.source == "guide" or snapshot.dest.kind == "corpse")
         and snapshot.dest.landmass == leg.from.landmass
     local ride = guided and ns.Trip.RideAhead(trip)
-    -- The dock list (5.5.12): in idle, and on a guided walk with no ride ahead, where it is all there is to show.
+    -- The next departures at this dock, when there is no trip, or nothing else of it to show.
     local docks = free and snapshot.docks.n > 0 and (state == "idle" or snapshot.reason == "tram" or guided and not ride) and snapshot.docks
     local leads = (state == "walking" or state == "waiting" or state == "riding") and not (guided and not ride)
     local own = options.arrow and (fly or docks or leads)
-    -- Another addon's point (5.5.17) has the arrow while nothing of a trip, a flight or a dock is shown, where it can
-    -- point: from a position on its landmass, with a facing.
+    -- Another addon's point has the arrow while Ferryman shows nothing itself, where it can point.
     local a = not own and options.arrow and snapshot.arrow
     if a then
         local m, x = Env.Position()
@@ -310,7 +308,6 @@ function M.OnChange(snapshot, what)
         Place(options)
     end
     local lead = a or not fly and state == "walking" and not broken and not guided and Env.Facing() ~= nil
-        and not (snapshot.dest.kind == "pin" and trip.at == trip.n and trip.bendLast)
     -- A new leg, trail or trip turns the arrow at once; a bend moved on by a tick swings it over M.EASE.
     if what ~= "tick" then
         fresh = true

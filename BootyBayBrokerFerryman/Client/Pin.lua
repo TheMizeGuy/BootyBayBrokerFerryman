@@ -1,9 +1,8 @@
 local ADDON, ns = ...
 
--- The game's own map pin (INTERFACES 5.5.9). Following: a pin the player places becomes a destination.
--- Driving: Ferryman points the pin at each step of a trip and puts the player's own back afterwards. The
--- two never feed each other: a pin Ferryman wrote is never followed, and a pin trip is never driven. The
--- client places a pin untracked, so a pin is followed when it is placed or moved, or when it is tracked.
+-- The game's map pin. Following: a pin that the player places, moves or tracks becomes the
+-- destination. Driving: Ferryman sets the pin to each step of a trip and puts the player's own back
+-- afterwards. A pin that Ferryman wrote is never followed, and a trip to a pin is never driven.
 local M = {}
 ns.Pin = M
 
@@ -17,20 +16,25 @@ local seenMap, seenX, seenY, seenTracked = false, 0, 0, false             -- the
 local function Same(m1, x1, y1, m2, x2, y2)
     return m1 == m2 and abs(x1 - x2) <= 0.0005 and abs(y1 - y2) <= 0.0005
 end
--- Ferryman's own pin. Env remembers the player's pin put back as written by Ferryman; it is theirs.
+-- The player's pin goes back through `Env.WritePin` too, but `Env` then takes it for Ferryman's.
 local function Ours()
     local E = ns.Env
     if not E.PinIsOurs() then return false end
     local uiMap, mx, my = E.Pin()
     return not (back and Same(uiMap, mx, my, sMap, sX, sY))
 end
--- The pin there now counts as seen: only one placed, moved or tracked after this is followed.
+-- The player's pin as `uiMap, mx, my`: while Ferryman's stands on the map, the one put aside for it.
+function M.Own()
+    if not (M.driving and Ours()) then return ns.Env.Pin() end
+    if saved then return sMap, sX, sY end
+end
+-- Only a pin placed, moved or tracked after this is followed.
 function M.Seen()
     local uiMap, mx, my, tracked = ns.Env.Pin()
     seenMap, seenX, seenY, seenTracked = uiMap or false, mx, my, tracked
 end
 
--- What a change of the pin asks of the Driver: "go", "clear", "notice" (the offer changed) or nil.
+-- What the trip should do: "go", "clear", "notice" (the offer changed) or nil.
 function M.Changed(dest)
     local E, was = ns.Env, M.offer
     if Ours() then return nil end
@@ -39,7 +43,7 @@ function M.Changed(dest)
     local first = uiMap and not (seenMap and Same(uiMap, mx, my, seenMap, seenX, seenY))
     local new = first or tracked and not seenTracked
     M.Seen()
-    -- RestedXP's own pin, set and tracked at once where its arrow points: an offer goes; another addon's, followed
+    -- RestedXP pins where its arrow points. That pin is not followed; another addon's is.
     if first and tracked and ns.Guide.Active() and ns.Guide.Owns(uiMap, mx, my) then
         M.offer = false
         return was and "notice" or nil
@@ -55,7 +59,7 @@ function M.Changed(dest)
     return not was and "notice" or nil
 end
 
--- A trip is adopted: driving begins unless another writer stopped it, and the player's own pin is kept.
+-- `stopped`: the player or another addon set the pin during this trip, so Ferryman leaves it alone.
 function M.Adopt(dest)
     local E = ns.Env
     if M.driving or stopped or dest.kind == "pin" or dest.kind == "corpse" or not (ns.Ledger.Options().drivePin and E.PinSupported()) then
@@ -66,7 +70,6 @@ function M.Adopt(dest)
     if saved then sMap, sX, sY = uiMap, mx, my end
 end
 
--- The pin goes to where the leg is boarded or, for a walk, where it ends; never over another writer's pin.
 function M.Enter(leg)
     local E = ns.Env
     local pin, px, py = E.Pin()
@@ -79,7 +82,6 @@ function M.Enter(leg)
     if mx and E.WritePin(uiMap, mx, my) then back = false end
 end
 
--- The trip ended: Ferryman's pin goes and the player's own comes back.
 function M.End()
     local E = ns.Env
     if M.driving then

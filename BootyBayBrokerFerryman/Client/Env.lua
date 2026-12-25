@@ -1,7 +1,6 @@
 local ADDON, ns = ...
 
--- The one reader of where the player is and what the client says about maps, names, speed, casts and the
--- map pin. It keeps no trip state.
+-- Where the player is, and what the client says about maps, names, speeds, casts and the map pin.
 local M = {}
 ns.Env = M
 
@@ -17,10 +16,10 @@ local function On(v) return not issecretvalue(v) and v == true end
 local function Text(s) if not Hidden(s) and s ~= "" then return s end end
 local function Guard(fn) local ok, err = pcall(fn); if not ok then geterrorhandler()(err) end end
 
--- Server time: one GetServerTime anchor plus the GetTime elapsed since, re-anchored when they drift apart.
+-- Server time with fractions, counted by `GetTime`. The server's clock can be 0 at a login: the computer's stands in.
 local baseServer, baseTime = false, 0
 function M.Now()
-    local t, s = GetTime(), GetServerTime()
+    local t, s = GetTime(), GetServerTime(); if s == 0 then s = time() end
     if not baseServer or abs(baseServer + (t - baseTime) - s) > 1.5 then baseServer, baseTime = s, t end
     return baseServer + (t - baseTime)
 end
@@ -70,7 +69,7 @@ end
 function M.Facing() local f = GetPlayerFacing(); if not Hidden(f) then return f end end
 
 local FACTION = { Alliance = 1, Horde = 2 }
--- The realm is the id the player GUID carries; GetRealmID's, unless it answers nothing, where there is none (132).
+-- The realm ID comes from the player's GUID, because some builds answer 0 from `GetRealmID`.
 local realmKey, realmOf = false, 0
 function M.Character()
     local guid = UnitGUID("player"); if Hidden(guid) then guid = false end
@@ -82,9 +81,10 @@ function M.Character()
     return guid, realmKey, not Hidden(f) and FACTION[f] or 0,
         not Hidden(level) and level or 0, not Hidden(class) and class or false
 end
+function M.Race() local _, _, id = UnitRace("player"); return not Hidden(id) and id or 0 end      -- ChrRaces.ID
 function M.Build() local version, build = GetBuildInfo(); return version .. "." .. build end
 
--- Map conversion: one reused vector for the client's calls, one rectangle per map for arithmetic.
+-- One vector for every call, to make no garbage, so never keep the one this returns.
 local vec
 local function Vec(x, y) vec = vec or CreateVector2D(0, 0); vec:SetXY(x, y); return vec end
 function M.MapToWorld(uiMap, mx, my)
@@ -103,7 +103,7 @@ function M.MapRect(uiMap)
     end
     if r then return r[1], r[2], r[3], r[4], r[5] end
 end
--- A landmass's point on a map, past its edges too: nil only where the map gives that landmass no place.
+-- Nil means that the map has no place for the landmass. Past its edges the fractions leave 0 to 1.
 function M.MapPos(uiMap, landmass, x, y)
     local m, xTop, yLeft, xBottom, yRight = M.MapRect(uiMap)
     if m == landmass then return (yLeft - y) / (yLeft - yRight), (xTop - x) / (xTop - xBottom) end
@@ -165,8 +165,8 @@ function M.LandmassName(landmass)
     return name or nil
 end
 
--- A flight master is named by the client once its window has shown it; a dock whose area is water or a
--- whole zone takes a town point's name: a city's (AreaPOI icon 5) before a town's (4), then the nearest.
+-- A dock's own area is often water or a whole zone, so a town within `PLACE_NEAR` yards names it:
+-- first a city (`AreaPOI` icon 5), then a town (4), then the nearest.
 local nodeNames, stopNames, PLACE_NEAR, RANK = {}, {}, 600, { [5] = 1, [4] = 2 }
 local function StopName(i)
     local Net = ns.Net
@@ -222,7 +222,7 @@ local function MapNames()
     end
     return mapNames
 end
--- Case is folded by the client's UTF-8 aware compare: string.lower changes ASCII only.
+-- `string.lower` folds ASCII only, so the client's `strcmputf8i` compares the names.
 function M.FindMap(text)
     for _, e in ipairs(MapNames()) do
         local name = e[1]
@@ -244,8 +244,8 @@ function M.FindMap(text)
     if found then return found, text:sub(#text - #rest + 1) end
 end
 
--- The client reports whichever of the own and the global cooldown ends later, so a cooldown no longer than
--- the global one is not the spell's own. A hidden cooldown counts as the last one that could be read.
+-- The client reports the own or the global cooldown, whichever ends later, so one no longer than
+-- `GCD` is not the spell's own. While a cooldown is hidden, the last one that could be read counts.
 local spellBusy, itemBusy, NONE, GCD = {}, {}, {}, 1.5
 local function SpellCooling(id)
     local cd = C_Spell.GetSpellCooldown(id)
@@ -266,7 +266,7 @@ local function Count(id)
     local n = C_Item.GetItemCount(id)
     return not Hidden(n) and n or 0
 end
--- A spell bound to areas (SpellCastingRequirements) is cast only in a zone or subzone of that name.
+-- Some spells can be cast only in certain areas (the client's `SpellCastingRequirements`).
 local function InAreas(areas)
     local zone, sub = Text(GetRealZoneText()), Text(GetSubZoneText())
     for k = 1, #areas do
@@ -275,16 +275,17 @@ local function InAreas(areas)
     end
     return false
 end
+local TRADE = { [18984] = 20222, [18986] = 20219 }      -- items only a Goblin or Gnomish Engineer can use
+local function Trained(id) return not TRADE[id] or C_SpellBook.IsSpellKnown(TRADE[id]) end
 function M.CastReady(spell)
     if InCombatLockdown() or (spell.areas and not InAreas(spell.areas)) then return false, 0 end
     if C_SpellBook.IsSpellKnown(spell.spell) and not SpellCooling(spell.spell)
         and (not spell.reagent or Count(spell.reagent) >= (spell.reagentCount or 1)) then
         return true, 0
     end
-    local level = UnitLevel("player")
-    level = not Hidden(level) and level or 0
+    local level = UnitLevel("player"); if Hidden(level) then level = 0 end
     for _, item in ipairs(spell.items or NONE) do
-        if Count(item[1]) > 0 and not ItemCooling(item[1]) and level >= (item[4] or 0) then return true, item[1] end
+        if Count(item[1]) > 0 and not ItemCooling(item[1]) and level >= (item[4] or 0) and Trained(item[1]) then return true, item[1] end
     end
     return false, 0
 end
@@ -300,7 +301,7 @@ function M.FlightBonus()
     return sum
 end
 
--- The game's map pin. Ferryman remembers the one point it wrote, so it never clears a pin it did not set.
+-- The game's map pin. The point written last is remembered, so the player's own is never cleared.
 function M.Pin()
     local wp = C_Map.GetUserWaypoint()
     if not (wp and wp.position) then return nil end
@@ -367,7 +368,7 @@ function M.Party(i)
     return not issecretvalue(name) and name or false, m, x, y
 end
 
--- The flight window: nodes in world coordinates, from the documented list or else the legacy functions.
+-- Where `C_TaxiMap.GetAllTaxiNodes` gives nothing, the older functions do, without node IDs (0).
 local STATE, LEGACY = { [0] = "current", [1] = "reachable" }, { CURRENT = "current", REACHABLE = "reachable" }
 local function Node(out, i, node, slot, state, uiMap, mx, my)
     local rec = out[i] or {}
@@ -390,7 +391,7 @@ function M.ReadTaxi(out)
         if issecretvalue(kind) or issecretvalue(mx) or issecretvalue(my) then return 0 end
         if mx then n = n + 1; Node(out, n, 0, slot, LEGACY[kind] or "other", uiMap, mx, my) end
     end
-    return n, uiMap
+    return n
 end
 function M.TaxiHops(slot, out)
     local n = GetNumRoutes(slot)
@@ -406,10 +407,9 @@ function M.MinimapSquare() return type(GetMinimapShape) == "function" and GetMin
 function M.After(seconds, fn) C_Timer.After(seconds, function() Guard(fn) end) end
 function M.Sound(kit) PlaySound(kit) end
 function M.Secure(tbl, key) if type(issecurevariable) == "function" then return (issecurevariable(tbl, key)) end end
--- Walking data: a load-on-demand companion per landmass (INTERFACES 16.7), loaded behind the loading screen that
--- enters it (LoadEntered), else when a trip first needs it. Only a load the client refused in a fight is asked again
--- (GroundRetry); a missing or disabled companion, or data Ground does not take or raises on, is refused at once, until a
--- reload or its data arrives another way (the AddOn list). Attached data changes the landings. took: each load, in ms.
+-- Each landmass's walking data is a load-on-demand addon. The loading screen that enters the
+-- landmass hides the load, else the first trip there makes it. A refusal lasts until a reload,
+-- unless it came from a fight or the data arrives some other way. `took` is in milliseconds.
 local GROUND, refused, retry, tried, took = { [0] = "_EasternKingdoms", [1] = "_Kalimdor" }, {}, false, {}, {}
 function M.LoadGround(m)
     local G, d = ns.Ground, ns.WalkData[m]
@@ -417,7 +417,7 @@ function M.LoadGround(m)
     local t, loaded, why = debugprofilestop(), true, nil
     if not d then loaded, why = C_AddOns.LoadAddOn(ADDON .. GROUND[m]) end
     tried[m] = ns.WalkData[m]
-    -- another version's data (its folder replaced under a running game) is refused quietly; data Ground raises on, once
+    -- Data of another version, as after an update while the game runs, is refused without an error.
     local own = type(tried[m]) ~= "table" or tried[m].digest == ns.WalkingDigest[m]
     local called, ok, err = pcall(own and G.Load or G.Has, m)
     if not called then err = ok end
@@ -427,8 +427,8 @@ function M.LoadGround(m)
     else refused[m] = why or loaded and "VERSION" or "MISSING" end
     return false
 end
--- At PLAYER_ENTERING_WORLD the world's map id names the landmass entered; a position may still be frozen, absent
--- or a deck's (16.1). An instance's id has no companion. Guarded: the event's facts follow whatever happens here.
+-- At `PLAYER_ENTERING_WORLD` the position can still be frozen, missing or relative to a ship's
+-- deck, so the landmass comes from `GetInstanceInfo`.
 local function Entered() local m = select(8, GetInstanceInfo()); if not Hidden(m) then M.LoadGround(m) end end
 function M.LoadEntered() Guard(Entered) end
 function M.GroundMs(m) return took[m] end

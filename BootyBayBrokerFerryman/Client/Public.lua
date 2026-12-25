@@ -1,29 +1,30 @@
 local ADDON, ns = ...
 
--- The global table other addons call (DESIGN section 9, INTERFACES 5.6): sixteen functions, every argument checked,
--- calls applied once a frame, a trip the player set never replaced, Lookup's answers where a trainer or a creature
--- stands, and Marks' places drawn on the maps.
+-- The global `Ferryman`, which other addons call. Every argument is checked, the calls of a frame
+-- are applied on the next one, and a trip that the player started is never replaced.
 local M = {}
 ns.Public = M
 
 local Env, Driver, Lookup, Marks = ns.Env, ns.Driver, ns.Lookup, ns.Marks
-local OWN = { hand = true, pin = true, restore = true, corpse = true }     -- the player's, and the run to their body
-local TAKEN = { hand = true, pin = true, restore = true, corpse = true, guide = true }     -- and RestedXP's, followed
+local OWN = { hand = true, pin = true, corpse = true }     -- the player's, and the run to their body
+-- No addon may call itself by these: also RestedXP's, followed, and a reserved name that no trip has.
+local TAKEN = { hand = true, pin = true, corpse = true, guide = true, restore = true }
 local LEADING = { walking = true, waiting = true, riding = true }
 local pending, queued, listeners = false, false, {}
 local last = {}         -- per source, the last call the Driver took: the same one again changes nothing
 local trip, lastDest, lastId, lastState, lastAt = nil, false, 0, "idle", 0
--- The side trail's own (5.5.15): the set and the stop waiting for the next frame, and per source the last call taken.
+-- For the side trail, the loop and the arrow, which share one timer: the call and the stop that
+-- wait for the next frame, and the last call taken from each source.
 local sideCall, sideStop, sideQueued, sideLast, WHOLE = false, false, false, {}, 2 ^ 31 - 1
--- The loop's (5.5.16), on the same timer: its call and stop waiting, per source the last call taken, the one standing.
+-- `loopOn`: the call whose loop is drawn now.
 local loopCall, loopStop, loopLast, loopOn = false, false, {}, false
--- The arrow's (5.5.17), on the same timer: its call and stop waiting; the call's record, written again each time, and
--- a second that takes its turn when a frame's calls are applied, so a call made while they are is never the one read.
+-- `arrowWait` and `arrowSpare` take turns, so that a call made while a frame's calls are applied
+-- does not change the one being read.
 local arrowCall, arrowStop = false, false
 local arrowWait, arrowSpare = { uiMap = 0, x = 0, y = 0, source = "" }, { uiMap = 0, x = 0, y = 0, source = "" }
 
--- A secret value raises at a compare, a sum or as a key: a call holding one is refused before any of it is read.
-local Secret = issecretvalue or function() return false end
+-- A secret value raises in a compare, a sum or as a key, so every argument is tested for one first.
+local Secret = issecretvalue
 local function Hidden(a, b, c, d, e) return Secret(a) or Secret(b) or Secret(c) or Secret(d) or Secret(e) end
 
 local function Frozen(t)
@@ -38,7 +39,8 @@ end
 local function Same(a, uiMap, x, y, title)
     return a and a.uiMap == uiMap and a.x == x and a.y == y and a.title == title
 end
--- The last call of a frame is the one applied; the player's own trip is checked again at that moment.
+-- Only the last call of a frame counts. The player may have started a trip since then, so `Mine` is
+-- asked again.
 local function Apply()
     local call = pending
     pending, queued = false, false
@@ -60,7 +62,8 @@ local function Queue(call)
     end
 end
 
--- A map a whole number from 1 to 2^31 - 1, and a source another addon may give: judged before any client call.
+-- The map is a whole number that the client can take, and the source none of Ferryman's own.
+-- Checked before any client call.
 local function Theirs(uiMapID, source)
     return type(uiMapID) == "number" and uiMapID >= 1 and uiMapID <= WHOLE and uiMapID % 1 == 0
         and type(source) == "string" and source ~= "" and #source <= 32 and not TAKEN[source]
@@ -73,13 +76,14 @@ local function Go(uiMapID, x, y, title, source)
     if title ~= nil and not (type(title) == "string" and not title:find("[%z\1-\31\127|]")) then return false end
     title = title ~= "" and title and Driver.Title(title) or nil
     if Mine() then return false end
-    -- The same call again (an addon that asks every frame, or after its trip ended) is the trip it had.
+    -- The same call again is no new request: an addon may ask every frame, and a trip that has
+    -- ended does not come back.
     if not (pending and pending.source == source) and Same(last[source], uiMapID, x, y, title) then return true end
     if not C_Map.GetMapInfo(uiMapID) or not Env.MapToWorld(uiMapID, x, y) then return false end
     Queue({ uiMap = uiMapID, x = x, y = y, title = title, source = source })
     return true
 end
--- A trip of the source's a detour or the run to the body set aside, at any depth.
+-- A trip of that source which a detour or the run to the body has set aside.
 local function Aside(d, source)
     d = d and d.resume
     while d and d.source ~= source do d = d.resume end
@@ -95,8 +99,8 @@ local function Stop(source)
     return true
 end
 
--- A loop's points: a plain array of 6 to 4,000 numbers from 0 to 1, an even count and no hole, read raw; one that
--- raises (a secret value in it) is refused.
+-- Called under `pcall`, because a secret value among the points raises. Counting the pairs against
+-- `#p` finds holes and other keys.
 local function Judge(p)
     local n, count = type(p) == "table" and #p or 0, 0
     if n < 6 or n > 4000 or n % 2 == 1 then return false end
@@ -109,8 +113,8 @@ local function Judge(p)
 end
 local function Points(p) local ok, good = pcall(Judge, p); return ok and good end
 
--- The stops waiting are applied before a set of the same frame, and a side trail's before a loop's: SideStop and Side
--- together try that call again. Each is applied on its own: one that raises is reported and the rest still are.
+-- A frame's stops are applied before its calls, so `SideStop` and then `Side` start the side trail
+-- again. Each is applied on its own, so that an error in one leaves the rest.
 local function LoopStop(source) if Driver.LoopStop(source) then loopOn = false end end
 local function SideSet(call)
     if Same(sideLast[call.source], call.uiMap, call.x, call.y) then return end
@@ -124,8 +128,8 @@ local function LoopSet(call)
     if ok then loopOn = call end
     if ok or why ~= "E_NOPLACE" then loopLast[call.source] = call end
 end
--- The arrow's, last: a set replaces what stands, so its frame's stop is applied only where no set is taken, and the
--- arrow is never off between the two.
+-- A new arrow replaces the old one, so a stop of the same frame counts only when no new one was
+-- taken. The arrow is never gone in between.
 local function ArrowApply(stop, call)
     if not (call and Driver.Arrow(call.uiMap, call.x, call.y, call.source)) and stop then Driver.ArrowStop(stop) end
 end
@@ -145,8 +149,8 @@ local function Side(uiMapID, x, y, source)
     if Hidden(uiMapID, x, y, source) then return false end
     local numbers = type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1
     if not (numbers and Theirs(uiMapID, source)) then return false end
-    -- The same call again costs nothing, drops a call of that source waiting and tells whether its side trail still
-    -- stands; one refused for no walking data is tried again once its landmass has some.
+    -- The same call again tells whether its side trail still stands. One refused because the
+    -- walking data was not loaded is forgotten, and so tried again, once it is.
     local l = sideLast[source]
     if l and l.nodata and ns.Ground.Has(l.m) then sideLast[source], l = nil, nil end
     if Same(l, uiMapID, x, y) then
@@ -160,8 +164,7 @@ local function Side(uiMapID, x, y, source)
     SideQueue()
     return true
 end
--- That source's side trail and its arrow, standing or waiting; loop true: its loop too, standing, waiting or
--- remembered.
+-- Ends that source's side trail and arrow, and with `loop` true also its loop, drawn or waiting.
 local function SideStop(source, loop)
     if Hidden(source, loop) or type(source) ~= "string" or TAKEN[source] then return false end
     local snap, mine = Driver.Snapshot(), sideCall and sideCall.source == source
@@ -182,11 +185,11 @@ local function SideStop(source, loop)
     end
     return found and true or false
 end
--- One closed way of that map's fractions x1, y1, x2, y2, ..., the last point joined to the first.
+-- `points` holds map fractions x1, y1, x2, y2, and so on. The last point is joined to the first.
 local function SideLoop(uiMapID, points, source)
     if Hidden(uiMapID, points, source) or not (Theirs(uiMapID, source) and type(points) == "table") then return false end
-    -- The same call again (that source, map and table) costs nothing: as the call waiting, true; as the one taken,
-    -- it drops another of that source waiting and tells whether its loop still stands.
+    -- The same table again is the same call, whatever it holds now. It tells whether its loop still
+    -- stands.
     local w, l = loopCall and loopCall.source == source and loopCall, loopLast[source]
     if w and w.uiMap == uiMapID and w.points == points then return true end
     if l and l.uiMap == uiMapID and l.points == points then
@@ -198,8 +201,8 @@ local function SideLoop(uiMapID, points, source)
     SideQueue()
     return true
 end
--- Ferryman's arrow aimed straight at that map position while no trip leads; the three all nil: that source's arrow
--- taken away. The same call again, as the one waiting or the one that stands, costs nothing.
+-- Aims the arrow straight at a map position while no trip leads. With the map, `x` and `y` all nil,
+-- that source's arrow is taken away.
 local function SideArrow(uiMapID, x, y, source)
     if Hidden(uiMapID, x, y, source) or type(source) ~= "string" or source == "" or #source > 32 or TAKEN[source] then return false end
     local a = Driver.Snapshot().arrow
@@ -212,7 +215,7 @@ local function SideArrow(uiMapID, x, y, source)
     local numbers = type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and y >= 0 and y <= 1
     if not (numbers and Theirs(uiMapID, source)) then return false end
     if w and w.uiMap == uiMapID and w.x == x and w.y == y then return true end
-    -- Its own standing point again: the frame's last call, so a call of any source waiting is dropped.
+    -- Its own point again is the last call of the frame, so any other that waits is dropped.
     if stands and arrowStop ~= source and a.uiMap == uiMapID and a.mx == x and a.my == y then
         arrowCall = false
         return true
@@ -234,8 +237,8 @@ local function SetPlanner(on)
     return Driver.Snapshot().options.planner == on or Driver.SetOption("planner", on)
 end
 
--- The digest of the walking data this Ferryman ships for landmass 0 or 1 (Data/WalkingDigest.lua, written with the
--- companions), whether or not the companion is loaded; nil for any other argument.
+-- Names the walking data this version ships, loaded or not, so that another addon knows when to
+-- build again what it made from it.
 local function WalkingDigest(landmass)
     if Secret(landmass) or (landmass ~= 0 and landmass ~= 1) then return nil end
     return ns.WalkingDigest[landmass]
@@ -247,7 +250,6 @@ local function OnChange(fn)
     return true
 end
 
--- The public trip: a frozen copy, made anew when the destination, the trip, the state or the step changes.
 local function Copy(snap)
     local dest, t, steps = snap.dest, snap.trip, {}
     for i = 1, t and t.n or 0 do
@@ -270,8 +272,8 @@ function M.OnChange(snap)
     end
 end
 
--- The one entry point of the walking-data companions (INTERFACES 16.7): a landmass's first table of this Ferryman's own
--- data (the digest Data/WalkingDigest.lua states) is taken, however its companion was loaded; Ground.Load judges it.
+-- The walking-data companions call this as they load, whoever loaded them. Only data with this
+-- version's digest is taken, so that no other table keeps the right one out.
 ns.WalkData = {}
 local function WalkData(m, t)
     if Hidden(m, t) or m ~= 0 and m ~= 1 or type(t) ~= "table" or ns.WalkData[m] ~= nil then return end

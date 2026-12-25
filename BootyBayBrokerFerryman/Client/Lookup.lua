@@ -1,8 +1,7 @@
 local ADDON, ns = ...
 
--- Where a profession's nearest trainer and a creature stand, for Ferryman.Trainer and Ferryman.Creature (INTERFACES
--- 5.6): the shipped list indexed at the first call that needs it, the places learned in play (Seen), and per question
--- its answer, kept while the player stays within SAME yards of where it was made and the store is unchanged.
+-- Answers `Ferryman.Trainer` and `Ferryman.Creature`: where the nearest trainer of a profession, or
+-- a creature, stands, by the shipped list and the places learned in play (`Seen`).
 local M = {}
 ns.Lookup = M
 
@@ -10,14 +9,15 @@ M.SAME, M.KEEP = 5, 64      -- yards an answer stands; creatures whose answers a
 local Env, Driver = ns.Env, ns.Driver
 local NPC_MAX, SPOT, WHOLE = 1e7 - 1, 1e7, 2 ^ 31 - 1      -- Seen keys a creature's spots by its id plus SPOT a spot
 local find, floor, sqrt = string.find, math.floor, math.sqrt
--- A secret value raises at a compare, a sum or as a key: an argument holding one is refused before it is read.
-local Secret = issecretvalue or function() return false end
+-- A secret value raises in a compare, a sum or as a key, so every argument is tested for one first.
+local Secret = issecretvalue
 local byLine, byId, nextOf, order, words = false, false, false, false, false
 local lines, npcs, kept, faction = {}, {}, 0, 0
 local extra, xVer = { n = 0, key = {}, line = {} }, -1
--- The places of the question last gathered, one set for all questions: each keeps only its answer.
+-- The places gathered for the last question. The questions share them and keep only their answers.
 local cand = { n = 0, m = {}, x = {}, y = {}, src = {}, owner = false, ver = -1, fac = -1 }
--- The store last read, held weakly so one replaced is not kept; ver moves when it or Seen.stamp does.
+-- Held weakly, so that a replaced store can be collected. `ver` rises when the store or
+-- `Seen.stamp` changes.
 local held, ver, verStamp = setmetatable({}, { __mode = "v" }), 0, -1
 
 local function ReadOnly() error("Ferryman: read-only", 2) end
@@ -29,8 +29,8 @@ local function Version()
     return ver, st
 end
 
--- The list's profession trainers by skill line and every record by its creature (a chain through nextOf); no client
--- call. Set only once whole.
+-- Indexes the shipped list: `byLine` by skill line, `byId` by creature, whose other records follow
+-- in `nextOf`. `mt` is 16 * map + 4 * type + faction; type 2 is a profession trainer.
 local function List()
     local s, U, W = ns.Trainers.entries, ns.Bytes.U, ns.Seen.WIDTH
     local l, b, n = {}, {}, {}
@@ -45,9 +45,8 @@ local function List()
     end
     byLine, byId, nextOf = l, b, n
 end
--- Each profession's client name, folded, for a learned trainer's title: one that cannot be read (no function, a raise,
--- a secret, none, or one that folds to nothing) is the list's English one; where both fold to nothing, no title names
--- the line.
+-- Each profession's name in the client's language, to look for in a learned trainer's title. The
+-- list's English name stands in where the client gives none.
 local function Words()
     local T, Fold = C_TradeSkillUI, ns.Find.Fold
     local Name = type(T) == "table" and T.GetTradeSkillDisplayName
@@ -76,14 +75,13 @@ local function Drop(c, i)
     c.src[n], c.n = nil, n - 1
 end
 
--- The point on a map as Go takes it: a map the client knows, its fractions converting back to the point.
+-- Nil unless `Ferryman.Go` would lead from this map position to the same point, within a yard.
 local function OnMap(map, m, x, y)
     local mx, my = Env.WorldToMap(map, m, x, y)
     if not (mx and C_Map.GetMapInfo(map)) then return nil end
     local wm, wx, wy = Env.MapToWorld(map, mx, my)
     if wm == m and (wx - x) ^ 2 + (wy - y) ^ 2 <= 1 then return mx, my end
 end
--- On the given map, else on the map the client names at the point: the map and the fractions, or nil.
 local function Spot(map, m, x, y)
     local mx, my
     if map and map > 0 then mx, my = OnMap(map, m, x, y) end
@@ -94,10 +92,9 @@ local function Spot(map, m, x, y)
     if mx then return map, mx, my end
 end
 
--- A creature's places: each spot a window or talk taught, and a sighting's for a creature the list lacks; then each
--- place of the list on a landmass where no taught spot that can be placed is. A listed creature serves the list's
--- faction, another the faction its learners had; fac: the faction to serve, or false for any. src: the store's key,
--- or minus the offset.
+-- A creature's places: those learned in play, then the list's on each landmass where none was
+-- learned. A mere sighting (`q` 0) counts only for a creature that the list lacks. `fac` false
+-- takes any faction. `src` is the store's key, or minus the offset in the list.
 local function Places(c, id, fac, st)
     local Seen, U, C, s = ns.Seen, ns.Bytes.U, ns.Bytes.C, ns.Trainers.entries
     local o, on0, on1 = byId[id], false, false
@@ -122,8 +119,8 @@ local function Places(c, id, fac, st)
         o = nextOf[o]
     end
 end
--- The learned trainers of creatures the list lacks (a guard's point, a sighting, another creature), each by the first
--- profession, by skill line, whose folded name its folded title holds; made again when the store changed.
+-- Learned trainers that the list lacks. Their title names the profession. The patterns find kind 7,
+-- a trainer, in a record's first field.
 local function Extras(st, v)
     if xVer == v then return end
     local n, Fold = 0, ns.Find.Fold
@@ -159,8 +156,8 @@ local function Line(c, skill, fac, st, v)
     end
 end
 
--- Nearest: the least distance in the plane on the player's landmass; with none there, or no position, the first by
--- landmass, then world x, then world y.
+-- Orders places that have no distance, on another landmass or without a position, so that the
+-- answer is always the same.
 local function Before(c, i, j)
     if c.m[i] ~= c.m[j] then return c.m[i] < c.m[j] end
     if c.x[i] ~= c.x[j] then return c.x[i] < c.x[j] end
@@ -176,8 +173,8 @@ local function Choose(c, m, x, y)
     end
     return best, bd
 end
--- The place handed out: on the record's zone or learned map, else on the map the client names at the point; nil where
--- no map Go takes holds it.
+-- A `src` below 0 is minus a record's offset in the list, which has its zone at digit 13 and its
+-- name at digit 20. Nil where no map that `Ferryman.Go` takes holds the point.
 local function Place(src, m, x, y, yards)
     local R, U, name, map, npc = ns.Trainers, ns.Bytes.U, nil, nil, nil
     if type(src) == "number" and src < 0 then
@@ -192,9 +189,8 @@ local function Place(src, m, x, y, yards)
     return mx and Frozen({ name = name or "", uiMapID = uiMap, x = mx, y = my, zone = Env.MapName(uiMap), yards = yards,
         npcID = npc }) or nil
 end
--- The same question from within SAME yards, the store unchanged, is its kept answer and reads nothing else; else the
--- places are gathered again unless the shared set holds this question's, and an answer is a new table only when its
--- place, its yards or the learned record it was made from changed. The faction is read only here, for a trainer.
+-- The last answer stands, and costs almost nothing, while the player is within `SAME` yards and the
+-- store is unchanged. Else a new table is made only when something in the answer changed.
 local function Answer(e, collect, q, v, st)
     local m, x, y = Env.Position()
     if e.ver == v and e.pm == (m or false) and (not m or (x - e.px) ^ 2 + (y - e.py) ^ 2 <= M.SAME ^ 2) then
@@ -230,7 +226,7 @@ local function Known(id, st)
     end
     return byId[id] ~= nil
 end
--- Ferryman.Trainer: a line of the list's skills; its names read at the first line asked.
+-- `skill` is the skill line ID of a profession.
 function M.Trainer(skill)
     if not (Whole(skill, WHOLE) and Driver.ready) then return nil end
     local e = lines[skill]
@@ -244,7 +240,6 @@ function M.Trainer(skill)
     local v, st = Version()
     return Answer(e, Line, skill, v, st)
 end
--- Ferryman.Creature: one the list or the store knows; with the store changed, one no longer known is let go.
 function M.Creature(id)
     if not (Whole(id, NPC_MAX) and Driver.ready) then return nil end
     if not byId then List() end
